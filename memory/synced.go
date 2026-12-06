@@ -1,0 +1,48 @@
+package memory
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/secrets"
+)
+
+// MaxFileSize is the largest file of the brain the server keeps; a bigger one stays on its computer.
+const MaxFileSize = 1 << 20
+
+// Synced says whether a file of a computer's brain folder travels to the server: the shelves, the skills and the
+// map of repositories to projects, without anything of the computer's own, which lives in folders starting with a dot.
+func Synced(rel string) bool {
+	for _, part := range strings.Split(rel, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return strings.HasPrefix(rel, "me/") || strings.HasPrefix(rel, "projects/") || strings.HasPrefix(rel, "skills/") || rel == "remotes.yaml"
+}
+
+// Kept says whether a file of the brain is a note with visibility: local, which stays on its computer.
+func Kept(rel string, data []byte) (bool, error) {
+	if !strings.HasSuffix(rel, ".md") {
+		return false, nil
+	}
+	return note.KeptLocal(data)
+}
+
+// Leaks says what looks like a secret in a file of the brain, by line and kind, or "" when it has none.
+func Leaks(rel string, data []byte) string {
+	if bytes.IndexByte(data, 0) >= 0 {
+		return ""
+	}
+	found := secrets.Scan(data)
+	if len(found) == 0 {
+		return ""
+	}
+	advice := "take it out"
+	if strings.HasSuffix(rel, ".md") {
+		advice += ", or set visibility: local to keep the note on this machine"
+	}
+	return fmt.Sprintf("it holds what looks like a secret, at %s: %s", secrets.List(found), advice)
+}
