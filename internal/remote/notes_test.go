@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/shelfindex"
 )
 
 func TestNoteOperations(t *testing.T) {
@@ -169,5 +170,54 @@ func TestArchiveNote(t *testing.T) {
 	}
 	if back, _, err := store.ArchiveNote("codex", "old-billing", true); err != nil || back != "projects/acme/old-billing.md" {
 		t.Errorf("bring it back = %q, %v", back, err)
+	}
+}
+
+func TestNoteOperationsKeepAnIndexWrittenFromTheNotes(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "wong.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	retries := "---\nname: retries\ndescription: Charges are not retried\nkind: pitfall\nscope: project:acme\nsources: [linear:ENG-15]\n---\nBody.\n"
+	n, _ := note.Parse([]byte(retries))
+	applyAs(t, store, "desktop", "projects/acme/retries.md", "", retries)
+	head := "# Acme\n\nAsk Ana about billing.\n\n"
+	applyAs(t, store, "desktop", "projects/acme/MEMORY.md", "", shelfindex.Build(head, []shelfindex.Entry{{File: "retries.md", Note: n}}, 0))
+	index := func() string { return current(t, store, "projects/acme/MEMORY.md") }
+	written := "<!-- wong writes the rest of this file from the notes, up to 6144 bytes; your own lines go above -->\n"
+	if got := index(); !strings.HasPrefix(got, head+written) || !strings.Contains(got, "1 more note:") {
+		t.Fatalf("the index to start from = %q", got)
+	}
+
+	pref := note.New("use-uv", "Run Python with uv", note.Preference, "", "\nUse uv.\n")
+	if _, _, err := store.CreateNote("codex", "acme", pref, Checks{}); err != nil {
+		t.Fatal(err)
+	}
+	got := index()
+	if !strings.HasPrefix(got, head+written+"## Core\n- use-uv — Run Python with uv\n") || !strings.Contains(got, "1 more note:") || strings.Contains(got, "](use-uv.md)") {
+		t.Errorf("index after creating a preference = %q", got)
+	}
+
+	ref := note.New("Deploy flow", "How Acme ships", note.Reference, "", "\nMerge, then promote.\n")
+	ref.Sources = []string{"linear:ENG-16"}
+	if _, _, err := store.CreateNote("codex", "acme", ref, Checks{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := index(); !strings.Contains(got, "2 more notes:") || strings.Contains(got, "](deploy-flow.md)") {
+		t.Errorf("index after creating a reference = %q", got)
+	}
+
+	if _, _, err := store.ArchiveNote("codex", "deploy-flow", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := index(); !strings.Contains(got, "1 more note:") {
+		t.Errorf("index after archiving a note = %q", got)
+	}
+	if _, err := store.DeleteNote("codex", "use-uv"); err != nil {
+		t.Fatal(err)
+	}
+	if got := index(); !strings.HasPrefix(got, head+written) || strings.Contains(got, "use-uv") || !strings.Contains(got, "1 more note:") {
+		t.Errorf("index after deleting the preference = %q", got)
 	}
 }

@@ -13,7 +13,9 @@ import (
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/graph"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/product"
 	"github.com/17tayyy/wong/memory/secrets"
+	"github.com/17tayyy/wong/memory/shelfindex"
 )
 
 // Reasons a note operation is refused; NoteError carries one with a message to show as it is.
@@ -218,14 +220,50 @@ func upload(path, base string, data []byte) Upload {
 	return up
 }
 
-// index returns the change edit makes to a folder's MEMORY.md, or false when it makes none.
-func (b *Brain) index(folder string, edit func(string) string) (Upload, bool) {
+// index returns the change to a folder's MEMORY.md once ups are applied, or false when there is none: one written from
+// its notes is written again from them, as a machine does when it writes a note, and any other takes edit.
+func (b *Brain) index(folder string, ups []Upload, edit func(string) string) (Upload, bool) {
 	cur := b.Files[folder+"/MEMORY.md"]
-	text := edit(string(cur.Content))
+	text := string(cur.Content)
+	if fromNotes(text) && (path.Base(folder) != brain.ArchiveDir || path.Base(path.Dir(folder)) == "projects") {
+		text = shelfindex.Build(text, b.shelfEntries(folder, ups), 0)
+	} else {
+		text = edit(text)
+	}
 	if text == string(cur.Content) {
 		return Upload{}, false
 	}
 	return upload(folder+"/MEMORY.md", cur.Sha, []byte(text)), true
+}
+
+// fromNotes says whether an index was written from its shelf's notes, below the line that says so.
+func fromNotes(index string) bool {
+	return strings.Contains(index, "<!-- "+product.Name+" writes the rest of this file from the notes, up to ")
+}
+
+// shelfEntries are the notes right in folder once ups are applied, but those that hold what looks like a secret.
+func (b *Brain) shelfEntries(folder string, ups []Upload) []shelfindex.Entry {
+	files := map[string][]byte{}
+	for p, f := range b.Files {
+		files[p] = f.Content
+	}
+	for _, up := range ups {
+		if up.Content == nil {
+			delete(files, up.Path)
+		} else {
+			files[up.Path] = up.Content
+		}
+	}
+	var entries []shelfindex.Entry
+	for _, p := range slices.Sorted(maps.Keys(files)) {
+		if path.Dir(p) != folder || path.Ext(p) != ".md" || path.Base(p) == "MEMORY.md" || len(secrets.Scan(files[p])) > 0 {
+			continue
+		}
+		if n, err := note.Parse(files[p]); err == nil {
+			entries = append(entries, shelfindex.Entry{File: path.Base(p), Note: n})
+		}
+	}
+	return entries
 }
 
 // commit stores the uploads as one operation, or as a plain change when op is empty.
@@ -310,7 +348,7 @@ func (s *Store) CreateNote(machine, to string, n *note.Note, checks Checks) (str
 		return "", "", err
 	}
 	ups := []Upload{upload(target, "", data)}
-	if up, ok := b.index(folder, func(s string) string { return brain.WithIndexEntry(s, stem+".md", n) }); ok {
+	if up, ok := b.index(folder, ups, func(s string) string { return brain.WithIndexEntry(s, stem+".md", n) }); ok {
 		ups = append(ups, up)
 	}
 	op := NewOp("create")
@@ -365,7 +403,7 @@ func (s *Store) SetDescription(machine, ref, base, description string) (string, 
 	}
 	ups := []Upload{upload(f.Path, base, data)}
 	file := path.Base(f.Path)
-	if up, ok := b.index(path.Dir(f.Path), func(s string) string {
+	if up, ok := b.index(path.Dir(f.Path), ups, func(s string) string {
 		if !strings.Contains(s, "("+file+")") {
 			return s
 		}
@@ -430,7 +468,7 @@ func (s *Store) RenameNote(machine, ref, name string) (string, string, error) {
 	} else {
 		ups = append(ups, upload(f.Path, f.Sha, nil))
 	}
-	if up, ok := b.index(folder, func(s string) string { return brain.WithIndexLine(s, file, stem+".md", n) }); ok {
+	if up, ok := b.index(folder, ups, func(s string) string { return brain.WithIndexLine(s, file, stem+".md", n) }); ok {
 		ups = append(ups, up)
 	}
 	for _, p := range slices.Sorted(maps.Keys(b.Files)) {
@@ -474,10 +512,10 @@ func (s *Store) MoveNote(machine, ref, to string) (string, string, error) {
 		return "", "", err
 	}
 	ups := []Upload{upload(target, "", data), upload(f.Path, f.Sha, nil)}
-	if up, ok := b.index(from, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
+	if up, ok := b.index(from, ups, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
 		ups = append(ups, up)
 	}
-	if up, ok := b.index(folder, func(s string) string { return brain.WithIndexEntry(s, file, n) }); ok {
+	if up, ok := b.index(folder, ups, func(s string) string { return brain.WithIndexEntry(s, file, n) }); ok {
 		ups = append(ups, up)
 	}
 	op := NewOp("move")
@@ -510,10 +548,10 @@ func (s *Store) ArchiveNote(machine, ref string, back bool) (string, string, err
 		return "", "", refuse(ErrTaken, "There is already a note at %s. Rename one of them first.", target)
 	}
 	ups := []Upload{{Path: target, Sha: f.Sha, Content: f.Content, Modified: f.Modified}, upload(f.Path, f.Sha, nil)}
-	if up, ok := b.index(from, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
+	if up, ok := b.index(from, ups, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
 		ups = append(ups, up)
 	}
-	if up, ok := b.index(to, func(s string) string { return brain.WithIndexEntry(s, file, n) }); ok {
+	if up, ok := b.index(to, ups, func(s string) string { return brain.WithIndexEntry(s, file, n) }); ok {
 		ups = append(ups, up)
 	}
 	op := NewOp(kind)
@@ -533,7 +571,7 @@ func (s *Store) DeleteNote(machine, ref string) (string, error) {
 	f := b.Files[p]
 	ups := []Upload{upload(p, f.Sha, nil)}
 	file := path.Base(p)
-	if up, ok := b.index(path.Dir(p), func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
+	if up, ok := b.index(path.Dir(p), ups, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
 		ups = append(ups, up)
 	}
 	op := NewOp("delete")
