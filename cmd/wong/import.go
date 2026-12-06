@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/17tayyy/wong/internal/importer"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 func newImportCmd(home string, brain *string) *cobra.Command {

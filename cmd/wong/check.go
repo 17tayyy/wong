@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/check"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 func newCheckCmd(brain *string) *cobra.Command {

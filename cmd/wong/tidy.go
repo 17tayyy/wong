@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/brain"
-	"github.com/17tayyy/wong/internal/graph"
-	"github.com/17tayyy/wong/internal/repos"
-	"github.com/17tayyy/wong/internal/tidy"
+	"github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/graph"
+	"github.com/17tayyy/wong/memory/repos"
+	"github.com/17tayyy/wong/memory/tidy"
 )
 
 func newTidyCmd(brainDir *string) *cobra.Command {

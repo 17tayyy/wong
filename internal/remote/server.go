@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/17tayyy/wong/internal/check"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const maxBody = 64 << 20

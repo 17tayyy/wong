@@ -34,3 +34,23 @@ func pushedBy(by string) string {
 	}
 	return ", pushed by " + by
 }
+
+// Released applies the rule of a release, a v* tag pushed to a repo, to a note that may leave work for it.
+func Released(n Note, repo, tag, by string, when time.Time) (Finding, bool, error) {
+	l, err := loadNote(n)
+	if err != nil {
+		return Finding{}, false, err
+	}
+	f, found := l.released(repo, tag, by, when)
+	return f, found, nil
+}
+
+// Pushed applies the rule of new commits on a repo's main branch to a note that may leave work for them.
+func Pushed(n Note, repo, branch, sha, by string, when time.Time) (Finding, bool, error) {
+	l, err := loadNote(n)
+	if err != nil {
+		return Finding{}, false, err
+	}
+	f, found := l.pushed(repo, branch, sha, by, when)
+	return f, found, nil
+}

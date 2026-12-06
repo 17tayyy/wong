@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/17tayyy/wong/internal/brain"
-	"github.com/17tayyy/wong/internal/check"
-	"github.com/17tayyy/wong/internal/graph"
-	"github.com/17tayyy/wong/internal/note"
-	"github.com/17tayyy/wong/internal/secrets"
+	"github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/graph"
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/secrets"
 )
 
 // Reasons a note operation is refused; NoteError carries one with a message to show as it is.

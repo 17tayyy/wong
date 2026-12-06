@@ -107,7 +107,7 @@ func TestNoteWriteAndMove(t *testing.T) {
 		t.Fatalf("write: %v\n%s", err, out)
 	}
 	index, _ := os.ReadFile(filepath.Join(brain, "projects/acme/MEMORY.md"))
-	if !strings.Contains(string(index), "- [move-billing](move-billing.md) — Decided to move billing to Stripe\n") {
+	if !strings.HasPrefix(string(index), "<!-- wong writes the rest of this file from the notes") || !strings.Contains(string(index), "## Search\n3 more notes:") {
 		t.Errorf("index = %s", index)
 	}
 	if _, err := runWithInput(t, "", "--brain", brain, "note", "write", "--to", "acme", "--name", "x", "--description", "d", "--kind", "project"); err == nil {
@@ -142,7 +142,7 @@ func TestNoteWriteAndMove(t *testing.T) {
 		t.Fatalf("move: %v\n%s", err, out)
 	}
 	index, _ = os.ReadFile(filepath.Join(brain, "projects/acme/MEMORY.md"))
-	if strings.Contains(string(index), "orca.md") || !strings.Contains(string(index), "[Broken](broken.md) — two notes") {
+	if strings.Contains(string(index), "orca") || !strings.Contains(string(index), "## Search\n4 more notes:") {
 		t.Errorf("index after move = %s", index)
 	}
 	if out, err := run(t, "--brain", brain, "note", "show", "move-billing"); err != nil || strings.Contains(out, "findings:") {

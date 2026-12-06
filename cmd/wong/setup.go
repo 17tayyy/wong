@@ -18,10 +18,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/link"
 	"github.com/17tayyy/wong/internal/remote"
-	"github.com/17tayyy/wong/internal/repos"
 	"github.com/17tayyy/wong/internal/ui"
+	"github.com/17tayyy/wong/memory/link"
+	"github.com/17tayyy/wong/memory/repos"
 	"github.com/17tayyy/wong/plugin"
 )
 

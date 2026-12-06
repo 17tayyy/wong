@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/seal"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const appSecret = "app-secret"

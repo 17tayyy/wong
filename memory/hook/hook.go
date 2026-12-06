@@ -92,6 +92,23 @@ type Server interface {
 	Findings(ctx context.Context, project string) (findings []check.Finding, waiting []string, err error)
 }
 
+// Notifier is a Server with more to tell the agent when a session starts, right after the pull, such as how the
+// user's account stands or the keys an encrypted brain waits for.
+type Notifier interface {
+	Notices(ctx context.Context) string
+}
+
+// Reporter is a Server that hears what this computer's check found in a project's notes.
+type Reporter interface {
+	ReportFindings(ctx context.Context, project string, findings []check.Finding) error
+}
+
+// TaskLister is a Server whose findings a command of its own lists, beside the check.
+type TaskLister interface {
+	// TasksCommand is the command, between backquotes, that lists the server's findings on a project.
+	TasksCommand(project string) string
+}
+
 // SessionStart pulls the brain from the server, if there is one, and returns the context to add to a new session, in the agent's format.
 func SessionStart(ctx context.Context, in Input, env Env) string {
 	return answer(env.Agent, "SessionStart", sessionStart(ctx, in, env))
@@ -108,6 +125,9 @@ func sessionStart(ctx context.Context, in Input, env Env) string {
 			fmt.Fprintf(&b, "%[1]s: %[2]d files of the brain changed both here and on %[1]s's server. This machine's version stays and goes up; "+
 				"the server's is kept in %[3]s and in %[1]s's history. Compare them and bring into this machine's version what the server's adds "+
 				"(ask the user if unsure):\n- %[4]s\n\n", product.Name, len(conflicts), aside, strings.Join(conflicts, "\n- "))
+		}
+		if n, ok := env.Server.(Notifier); ok {
+			b.WriteString(n.Notices(ctx))
 		}
 	}
 	if env.Repo != nil {
@@ -163,6 +183,11 @@ func sessionStart(ctx context.Context, in Input, env Env) string {
 	var findings []check.Finding
 	if rep, err := check.Run(ctx, check.Options{Brain: env.Brain, Repos: env.Repos, Tracker: env.Tracker, Project: project}); err == nil {
 		findings = rep.Findings
+		if r, ok := env.Server.(Reporter); ok {
+			if err := r.ReportFindings(ctx, project, rep.Findings); err != nil {
+				fmt.Fprintln(os.Stderr, product.Name+": reporting the findings:", err)
+			}
+		}
 	}
 	var waiting []string
 	if env.Server != nil {
@@ -179,6 +204,9 @@ func sessionStart(ctx context.Context, in Input, env Env) string {
 		findings = slices.DeleteFunc(findings, func(f check.Finding) bool { return !f.Deploy() && slices.Contains(waiting, f.Note) })
 	}
 	list := fmt.Sprintf("`%s check --project %s` lists everything", product.Name, project)
+	if tl, ok := env.Server.(TaskLister); ok {
+		list = fmt.Sprintf("`%s check --project %s` and %s list everything", product.Name, project, tl.TasksCommand(project))
+	}
 	var deploys, stale []check.Finding
 	review := map[string]bool{}
 	for _, f := range findings {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/17tayyy/wong/internal/check"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 // ErrNotLatest marks an undo of a change that a later change to the same file already replaced.

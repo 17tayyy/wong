@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/internal/linear"
-	"github.com/17tayyy/wong/internal/note"
-	"github.com/17tayyy/wong/internal/secrets"
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/secrets"
 )
 
 const (

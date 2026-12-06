@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/17tayyy/wong/internal/note"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 func TestNoteOperations(t *testing.T) {

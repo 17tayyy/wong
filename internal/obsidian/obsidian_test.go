@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/17tayyy/wong/internal/note"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 func put(t *testing.T, dir, rel, content string) {
@@ -104,7 +104,7 @@ func TestImport(t *testing.T) {
 			t.Errorf("other-note lacks %q:\n%s", want, other)
 		}
 	}
-	if index := read(t, filepath.Join(brain, "projects/acme/MEMORY.md")); !strings.Contains(index, "[Daily Plan](daily-plan.md) — Plan for the launch") {
+	if index := read(t, filepath.Join(brain, "projects/acme/MEMORY.md")); !strings.Contains(index, "The other notes, by tag: launch (1), project/alpha (1), research (1), no tag (2)\n") {
 		t.Errorf("MEMORY.md = %s", index)
 	}
 	if read(t, filepath.Join(brain, "projects/acme/existing.md")) != "---\nname: existing\ndescription: already here\nkind: reference\nscope: project:acme\n---\nHere.\n" {

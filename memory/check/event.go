@@ -6,8 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/17tayyy/wong/internal/linear"
-	"github.com/17tayyy/wong/internal/note"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 // Note is one note of the brain as a server holds it: its path, its content and when its file was written.
@@ -18,7 +17,7 @@ type Note struct {
 }
 
 // IssueClosed applies the rules for a closed issue to a note that may cite it.
-func IssueClosed(n Note, issue linear.Issue) (Finding, bool, error) {
+func IssueClosed(n Note, issue Issue) (Finding, bool, error) {
 	l, err := loadNote(n)
 	if err != nil || l.kind == note.Preference || !slices.Contains(l.refs.issues, issue.Identifier) {
 		return Finding{}, false, err

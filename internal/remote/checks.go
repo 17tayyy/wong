@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/17tayyy/wong/internal/check"
-	"github.com/17tayyy/wong/internal/note"
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 const (

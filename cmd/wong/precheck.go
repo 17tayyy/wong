@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/hook"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/hook"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 const precheckLine = "wong precheck"

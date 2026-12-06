@@ -18,9 +18,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/internal/remote"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 type browser struct {
