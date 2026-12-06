@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const Endpoint = "https://api.linear.app/graphql"
@@ -21,16 +23,8 @@ const issuesQuery = `query($team: String!, $numbers: [Float!]) {
   }
 }`
 
-type Issue struct {
-	Identifier string
-	State      string
-	Type       string
-	ClosedAt   time.Time
-}
-
-func (i Issue) Closed() bool {
-	return i.Type == "completed" || i.Type == "canceled"
-}
+// Issue is an issue as the brain's check reads it, so a Client is a check.Tracker.
+type Issue = check.Issue
 
 // Client reads Linear's API with a personal API key, or with an OAuth token when Bearer is set.
 type Client struct {

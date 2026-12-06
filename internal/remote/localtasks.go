@@ -14,8 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/17tayyy/wong/internal/check"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 const tasksPath = ".wong/tasks.json"

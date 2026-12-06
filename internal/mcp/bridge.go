@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	_ "github.com/17tayyy/wong/internal/identity"
 )
 
 // Bridge relays MCP messages from a stdio client to a wong server's endpoint and writes the answers back, one per line.

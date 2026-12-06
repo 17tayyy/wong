@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/link"
-	"github.com/17tayyy/wong/internal/note"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/link"
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 type linkTarget struct {

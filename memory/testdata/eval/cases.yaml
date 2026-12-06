@@ -1,0 +1,26 @@
+# Invented cases on the invented brain next to them, for the tests of the brain's search evaluation.
+shelf: demo
+cases:
+  - text: la migracion de hoy falla en produccion
+    want: [migraciones-a-mano]
+  - text: the database migration failed, alembic says the revision is missing
+    want: [migraciones-a-mano]
+  - text: el ci tarda muchísimo desde que cambió el lockfile
+    want: [ci-cache-de-pnpm]
+  - text: git commit takes forever on my machine
+    want: [git-hooks-lentos]
+  - text: stripe answers unauthorized on the payment webhook
+    want: [webhook-de-pagos]
+  - text: la búsqueda va lenta
+    paths: [backend/search/query.py]
+    want: [busqueda-de-productos]
+  - text: the api returns the same product on two pages
+    want: [api-paginacion]
+  - text: can we deploy this friday afternoon?
+    want: [deploy-viernes]
+  - text: redact phone numbers from the logs
+    want: [logs-sin-datos-personales]
+  - text: too many connections to the db with more workers
+    want: [db-pool-agotado]
+  - text: send.py sends the confirmation twice
+    want: [emails-transaccionales]

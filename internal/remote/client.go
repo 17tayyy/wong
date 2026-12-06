@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/internal/seal"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 // Client talks to a wong server. With this machine's Device, it opens the key of a sealed brain the first time it

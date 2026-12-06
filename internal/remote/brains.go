@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	_ "github.com/17tayyy/wong/internal/identity"
 )
 
 // Brains is where a server keeps its brains: one Store, or a Folder with one per account.

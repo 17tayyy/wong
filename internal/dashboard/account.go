@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/17tayyy/wong/internal/identity"
 	"github.com/17tayyy/wong/internal/remote"
 )
 

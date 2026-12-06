@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/17tayyy/wong/internal/note"
+	"github.com/17tayyy/wong/memory/note"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 )

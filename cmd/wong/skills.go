@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/repos"
-	"github.com/17tayyy/wong/internal/skills"
+	"github.com/17tayyy/wong/memory/repos"
+	"github.com/17tayyy/wong/memory/skills"
 )
 
 func newSkillsCmd(home string, brain *string) *cobra.Command {

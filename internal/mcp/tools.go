@@ -10,10 +10,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/17tayyy/wong/internal/graph"
-	"github.com/17tayyy/wong/internal/note"
 	"github.com/17tayyy/wong/internal/remote"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/graph"
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 type tool struct {

@@ -15,11 +15,12 @@ import (
 	"path/filepath"
 	"time"
 
-	brainfs "github.com/17tayyy/wong/internal/brain"
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/dashboard"
+	_ "github.com/17tayyy/wong/internal/identity"
 	"github.com/17tayyy/wong/internal/mcp"
 	"github.com/17tayyy/wong/internal/remote"
+	brainfs "github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const (

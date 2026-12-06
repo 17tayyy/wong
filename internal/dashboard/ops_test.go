@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/remote"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const acmeIndex = "- [deploy-runbook](deploy-runbook.md) — How a release goes out\n- [search](search.md) — Search rewrite\n"

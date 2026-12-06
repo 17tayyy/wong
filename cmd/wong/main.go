@@ -7,6 +7,8 @@ import (
 	"runtime/debug"
 
 	"github.com/spf13/cobra"
+
+	_ "github.com/17tayyy/wong/internal/identity"
 )
 
 func main() {

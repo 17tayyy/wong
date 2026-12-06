@@ -16,7 +16,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/17tayyy/wong/internal/note"
+	_ "github.com/17tayyy/wong/internal/identity"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 const (

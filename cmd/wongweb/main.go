@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/internal/dashboard"
+	_ "github.com/17tayyy/wong/internal/identity"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/internal/seal"
 )

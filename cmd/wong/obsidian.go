@@ -6,8 +6,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/note"
 	"github.com/17tayyy/wong/internal/obsidian"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 const claudeIndexLines = 200

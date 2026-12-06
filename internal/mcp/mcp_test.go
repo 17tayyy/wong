@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/17tayyy/wong/internal/check"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/internal/seal"
+	"github.com/17tayyy/wong/memory/check"
 )
 
 const deploy = "---\nname: deploy-runbook\ndescription: How a release goes out\nkind: reference\nscope: project:acme\n---\nMerge to `main`, then promote.\n"

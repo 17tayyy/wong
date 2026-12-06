@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/17tayyy/wong/internal/brain"
-	"github.com/17tayyy/wong/internal/check"
-	"github.com/17tayyy/wong/internal/graph"
 	"github.com/17tayyy/wong/internal/linear"
-	"github.com/17tayyy/wong/internal/link"
-	"github.com/17tayyy/wong/internal/note"
-	"github.com/17tayyy/wong/internal/repos"
+	"github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/graph"
+	"github.com/17tayyy/wong/memory/link"
+	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/repos"
 )
 
 func newNoteCmd(home string, brainDir *string) *cobra.Command {
