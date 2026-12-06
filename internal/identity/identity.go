@@ -8,4 +8,5 @@ func init() {
 	product.StateDir = ".wong"
 	product.ConfigDir = "wong"
 	product.MaintainSkill = "wong:maintain-brain"
+	product.ServerNeedsSources = false
 }

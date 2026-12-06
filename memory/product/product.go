@@ -14,4 +14,6 @@ var (
 	ConfigDir = "kamar"
 	// MaintainSkill is the skill that maintains the brain, as an agent that takes the product's plugin knows it.
 	MaintainSkill = "kamar:maintain-brain"
+	// ServerNeedsSources says whether the product's server refuses a new note of a kind that cites when it has no sources.
+	ServerNeedsSources = true
 )

@@ -107,6 +107,15 @@ func TestImport(t *testing.T) {
 	if index := read(t, filepath.Join(brain, "projects/acme/MEMORY.md")); !strings.Contains(index, "The other notes, by tag: launch (1), project/alpha (1), research (1), no tag (2)\n") {
 		t.Errorf("MEMORY.md = %s", index)
 	}
+	prefs := t.TempDir()
+	put(t, prefs, "Ship on Fridays.md", "# Never ship on Fridays\nNot after noon either.\n")
+	if _, err := Import(prefs, brain, "acme", note.Preference, false); err != nil {
+		t.Fatal(err)
+	}
+	if index := read(t, filepath.Join(brain, "projects/acme/MEMORY.md")); !strings.Contains(index, "## Core\n") ||
+		!strings.Contains(index, "\n- Ship on Fridays (ship-on-fridays.md) — Never ship on Fridays\n") {
+		t.Errorf("MEMORY.md after importing a preference = %s", index)
+	}
 	if read(t, filepath.Join(brain, "projects/acme/existing.md")) != "---\nname: existing\ndescription: already here\nkind: reference\nscope: project:acme\n---\nHere.\n" {
 		t.Error("the import wrote over a note of the brain")
 	}

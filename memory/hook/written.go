@@ -96,8 +96,11 @@ func lint(n *note.Note, rel, scope, project string, created bool, env Env) []str
 		fixes = append(fixes, err.Error())
 	}
 	if note.Cited(n.Kind) && len(n.Sources) == 0 {
-		fixes = append(fixes, fmt.Sprintf("add `sources`: a %[1]s needs what it relies on, so %[2]s notices when it stops being true; %[2]s's server "+
-			"does not take a new one without them", n.Kind, product.Name))
+		fix := fmt.Sprintf("add `sources`: a %[1]s needs what it relies on, so %[2]s notices when it stops being true", n.Kind, product.Name)
+		if product.ServerNeedsSources {
+			fix += fmt.Sprintf("; %s's server does not take a new one without them", product.Name)
+		}
+		fixes = append(fixes, fix)
 	}
 	if says := note.State(n); says != "" {
 		fixes = append(fixes, fmt.Sprintf("it reads as how work stands (%s), with no sources: that lives in the issue tracker, git and %s, not in "+
