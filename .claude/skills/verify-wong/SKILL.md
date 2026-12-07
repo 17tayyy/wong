@@ -72,7 +72,7 @@ $S hook post-tool-use "$($S payload post-tool-use Write <run>/home/.wong/project
 
 Write any other JSON by hand to try a field the payloads lack (`prompt`, `tool_input.command` for Bash…); the shape wong reads is `hook.Input` in `memory/hook/hook.go`. The payloads use `session_id` `trial-1`; wong shows each note once per session, so set `WONG_TRIAL_SESSION=<new id>` on both `payload` and `hook` for a fresh one. session-start prints plain text, pre-tool-use and post-tool-use print `{"hookSpecificOutput":{"additionalContext":…}}` or nothing.
 
-**Dashboard.** `$S panel [path]…` signs in at `/login` with the `browser` token (label `Token`, button `Sign in`), then for each path saves a full-page screenshot and an ARIA snapshot. Without paths it captures `/`, `/notes/projects/acme/stripe-retries.md` and `/graph`. `PANEL_THEME=dark` and `PANEL_WIDTH=390` capture the dark theme and a phone width. It needs `npx` and Playwright's Chromium (`PLAYWRIGHT_VERSION`, default 1.64.1, whose browser is in `~/.cache/ms-playwright`; with another version, `npx -y playwright@<version> install chromium` first). It exits 1 on a failed sign-in or any HTTP status ≥ 400, and prints the page's console errors.
+**Dashboard.** `$S panel [path]…` signs in at `/login` with the `browser` token (label `Token`, button `Sign in`), then for each path saves a full-page screenshot and an ARIA snapshot. Without paths it captures `/`, `/notes/projects/acme/stripe-retries.md` and `/graph`. `PANEL_THEME=dark` and `PANEL_WIDTH=390` capture the dark theme and a phone width. Each run is numbered (`p01`, `p02`…) in the file names, so a second capture of the same page never overwrites the first; `PANEL_TAG=before|after` adds a label too. `PANEL_EDIT=<note path> PANEL_APPEND="<line>"` edits that note first, as a person does: `Markdown` view, the textbox `The note file, frontmatter and body`, Ctrl+S, then the `Saved` status and the `Page` view. It needs `npx` and Playwright's Chromium (`PLAYWRIGHT_VERSION`, default 1.64.1, whose browser is in `~/.cache/ms-playwright`; with another version, `npx -y playwright@<version> install chromium` first). It exits 1 on a failed sign-in or any HTTP status ≥ 400, and prints the page's console errors.
 
 **State.** `$S brain` lists the brain's files and dumps wong's own state in `.wong/.wong/*.json`, to prove what a hook or a command left behind.
 
@@ -83,7 +83,8 @@ The feature map in [`features/`](features/README.md) has the recipes per feature
 Everything lands in `$KAMAR_EVIDENCE`, or `/tmp/wong-trial-evidence` without it, and stays after cleanup:
 
 - `NN-<step>.txt`: for every wong call, the full isolated command, the cwd, the stdin, stdout, stderr and exit code, numbered in the order they ran. Tokens are replaced with `wong_<token>`.
-- `panel-<theme>-N-<path>.png` and `.aria.txt`, `panel-<theme>-0-login.png`, and `panel.txt` with the HTTP status and `<h1>` of each page.
+- `NN-doctor.txt`: what `doctor` checked and found.
+- `panel-pNN[-tag]-<theme>[-width]-N-<path>.png` and `.aria.txt`, the login and the edit steps likewise, and `panel.txt` with each run's settings, the HTTP status and `<h1>` of each page.
 - `serve-log`, `serve-final.log`: the server's log.
 - `log.md`: one line per step, pointing at its file.
 

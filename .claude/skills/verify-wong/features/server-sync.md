@@ -20,7 +20,7 @@ Preconditions: a seeded trial and port 8788 free.
 
 - **Serve and connect.** `$S serve`. The server log says `msg=serving db=/tmp/wong-trial.db … addr=127.0.0.1:8788`; then `server set in <run>/home/.config/wong/remote.yaml`, `pushed: 5` and `0 open tasks`.
 - **Doctor.** `$S doctor` shows `ok` on the server's pid, port, `/login` and token.
-- **Change on the server, pull on the machine.** Edit a note in the dashboard (see [dashboard](./dashboard.md)), then `$S wong pull`: it says what it pulled, and `$S wong note show <name>` shows the edit.
+- **Change on the server, pull on the machine.** `PANEL_EDIT=projects/acme/stripe-retries.md PANEL_APPEND="Edited in the dashboard." $S panel /notes/projects/acme/stripe-retries.md` (see [dashboard](./dashboard.md)), then, from the acme-api repo, `$S wong pull`: `pulled: 1 updated, 0 deleted`, and `$S wong note show stripe-retries` ends with `Edited in the dashboard.`
 - **Change on the machine, see it on the server.** Write a note with `$S wong note write …`, `$S wong push`, then `$S panel /` shows it in the library.
 
 ## Gotchas
