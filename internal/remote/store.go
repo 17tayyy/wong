@@ -133,7 +133,8 @@ CREATE TABLE IF NOT EXISTS checks (
 	repo         TEXT NOT NULL,
 	run          INTEGER NOT NULL,
 	created_at   TEXT NOT NULL,
-	answered_at  TEXT NOT NULL DEFAULT ''
+	answered_at  TEXT NOT NULL DEFAULT '',
+	expired_at   TEXT NOT NULL DEFAULT ''
 );`
 
 // Change is the current state of one file of the brain on the server, and the machine that wrote it.
@@ -189,6 +190,7 @@ func migrate(db *sql.DB) error {
 	for _, c := range []struct{ table, column, ddl string }{
 		{"tokens", "last_used", `ALTER TABLE tokens ADD COLUMN last_used TEXT NOT NULL DEFAULT ''`},
 		{"history", "op", `ALTER TABLE history ADD COLUMN op TEXT NOT NULL DEFAULT ''`},
+		{"checks", "expired_at", `ALTER TABLE checks ADD COLUMN expired_at TEXT NOT NULL DEFAULT ''`},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {

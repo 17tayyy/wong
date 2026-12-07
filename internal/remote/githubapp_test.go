@@ -343,3 +343,139 @@ func TestARepositoryInNoProjectHasItsCheckSkipped(t *testing.T) {
 		t.Errorf("check = %+v", run)
 	}
 }
+
+// sealedAcme is a sealed brain with acme's notes on its desktop machine, linked to the app's installation 7.
+func sealedAcme(t *testing.T) (*fakeGitHub, *GitHubApp, *Store, string, machine) {
+	t.Helper()
+	ctx := context.Background()
+	gh, app := newFakeGitHub(t)
+	gh.files = acmeFiles
+	store, links, url, desktop := appSetup(t, app)
+	desktop.client.Device = newDevice(t)
+	key, _ := seal.NewKey()
+	recovery, _ := seal.RecoveryDevice(seal.NewRecovery())
+	if err := desktop.client.StartSeal(ctx, desktop.client.Device, recovery, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	acmeNotes(t, desktop.brain)
+	push(t, desktop)
+	if err := links.Add(Link{Kind: "github", ID: "7", Name: "acme"}); err != nil {
+		t.Fatal(err)
+	}
+	return gh, app, store, url, desktop
+}
+
+func TestAWaitingCheckStopsHoldingThePullRequestAfterADayAndALateAnswerStillShows(t *testing.T) {
+	ctx := context.Background()
+	gh, app, store, url, desktop := sealedAcme(t)
+	if code := appDeliver(t, url, "pull_request", fmt.Sprintf(pullPayload, "opened")); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	opened := time.Now()
+
+	if err := ExpireChecks(ctx, store, app, opened.Add(23*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if run := gh.only(); run.Status != "queued" {
+		t.Fatalf("a check stopped waiting before a day: %+v", run)
+	}
+	if err := ExpireChecks(ctx, store, app, opened.Add(25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	run := gh.only()
+	if run.Status != "completed" || run.Conclusion != "skipped" || run.Output.Title != "No machine answered within a day" {
+		t.Fatalf("a check nobody answered for a day = %+v", run)
+	}
+
+	if _, err := OpenTasks(ctx, desktop.client, desktop.brain, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if run := gh.only(); run.Conclusion != "neutral" || !strings.HasPrefix(run.Output.Title, "2 notes cite") {
+		t.Fatalf("a machine's late answer did not replace the skipped check: %+v", run)
+	}
+	if err := ExpireChecks(ctx, store, app, opened.Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if run := gh.only(); run.Conclusion != "neutral" {
+		t.Errorf("an answered check was skipped again: %+v", run)
+	}
+}
+
+func TestASealedBrainNoMachineSyncsAnyMoreHasThePullRequestsCheckSkipped(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		leave       func(t *testing.T, store *Store)
+	}{
+		{"quiet for a week", "No machine has synced the brain for a week", func(t *testing.T, store *Store) {
+			old := time.Now().UTC().Add(-8 * 24 * time.Hour).Format(time.RFC3339)
+			if _, err := store.db.Exec(`UPDATE tokens SET created_at = ?, last_used = ?`, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"moved", "The brain moved to another wong server", func(t *testing.T, store *Store) {
+			if err := store.SetMovedTo("https://wong.example.org"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			gh, _, store, url, desktop := sealedAcme(t)
+			tc.leave(t, store)
+			if code := appDeliver(t, url, "pull_request", fmt.Sprintf(pullPayload, "opened")); code != http.StatusOK {
+				t.Fatalf("status %d", code)
+			}
+			run := gh.only()
+			if run.Name != "wong" || run.HeadSHA != "abc123" || run.Status != "completed" || run.Conclusion != "skipped" || run.Output.Title != tc.title {
+				t.Fatalf("check = %+v", run)
+			}
+			if strings.Contains(run.Output.Summary, "wong.example.org") {
+				t.Errorf("the check, public on GitHub, names where the brain went:\n%s", run.Output.Summary)
+			}
+			events, _, err := desktop.client.Events(ctx, 0)
+			if err != nil || len(events) != 0 {
+				t.Errorf("a pull request nobody will answer was kept for the machines: %+v %v", events, err)
+			}
+		})
+	}
+}
+
+func TestAWaitingCheckSaysItStopsWaitingAfterADay(t *testing.T) {
+	if run := waitingRun("abc123"); !strings.Contains(run.Output.Summary, "within a day") {
+		t.Errorf("the waiting check does not say how long it waits:\n%s", run.Output.Summary)
+	}
+}
+
+func TestExpireChecksReachesEveryAccountOfAFolder(t *testing.T) {
+	ctx := context.Background()
+	gh, app := newFakeGitHub(t)
+	folder, err := OpenFolder(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { folder.Close() })
+	for _, id := range []string{"ana", "bo"} {
+		store, _, err := folder.Create(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := app.CreateCheck(ctx, 7, "acme/acme-api", waitingRun("abc123"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.keepCheck(7, "acme/acme-api", run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ExpireChecks(ctx, folder, app, time.Now().Add(25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if len(gh.checks) != 2 {
+		t.Fatalf("checks = %+v", gh.checks)
+	}
+	for id, run := range gh.checks {
+		if run.Status != "completed" || run.Conclusion != "skipped" {
+			t.Errorf("check %d of a folder's account still waits: %+v", id, run)
+		}
+	}
+}

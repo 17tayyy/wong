@@ -242,6 +242,9 @@ func newServeCmd() *cobra.Command {
 			if limits != (remote.Limits{}) {
 				where = append(where, "max_size", limits.Size, "max_file", limits.File, "max_requests", limits.Requests)
 			}
+			if hooks.App != nil {
+				go expireChecks(ctx, brains, hooks.App, log)
+			}
 			log.Info("serving", append(where, "addr", addr, "tls", certFile != "")...)
 			if certFile != "" {
 				err = srv.ListenAndServeTLS(certFile, keyFile)
@@ -614,6 +617,22 @@ func typedLine(in io.Reader) <-chan string {
 
 func isTerminal(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
+}
+
+// expireChecks skips, every few minutes until the server stops, the checks no machine answered in time.
+func expireChecks(ctx context.Context, brains remote.Brains, app *remote.GitHubApp, log *slog.Logger) {
+	tick := time.NewTicker(10 * time.Minute)
+	defer tick.Stop()
+	for {
+		if err := remote.ExpireChecks(ctx, brains, app, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("expiring checks", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // syncBrain pulls from and pushes to the server, as asked, and lists the conflicts left.
