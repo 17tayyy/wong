@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# wong-trial: drive wong as a person does, in a throwaway HOME, against a trial server on 127.0.0.1:8788.
+#
+#   wong-trial init                  build wong from this checkout into a new run folder with an empty HOME
+#   wong-trial seed                  scratch repo acme-api linked to project acme, and three notes
+#   wong-trial serve                 start wong serve on 127.0.0.1:8788 with --db /tmp/wong-trial.db, connect the HOME to it and push
+#   wong-trial doctor                read-only: is this trial worth driving?
+#   wong-trial wong <args>...        run the trial's wong, isolated, and record command, stdout, stderr and exit code
+#   wong-trial payload <event> [tool] [file]   print the JSON Claude Code sends for an event; WONG_TRIAL_SESSION sets session_id
+#   wong-trial hook <event> [json]   pipe json (default: wong-trial payload <event>) to wong hook <event> --agent claude, and record it
+#   wong-trial panel [path]...       sign in to the dashboard in Chromium and capture screenshots and ARIA snapshots of each path
+#   wong-trial brain                 list the files of the trial brain and dump wong's own state (.wong/.wong/*.json)
+#   wong-trial cleanup               stop the server this trial started and delete the run folder and the trial database
+#
+# Evidence goes to $KAMAR_EVIDENCE, or /tmp/wong-trial-evidence, and survives cleanup.
+set -euo pipefail
+
+PORT=8788
+ADDR="127.0.0.1:$PORT"
+URL="http://$ADDR"
+DB=/tmp/wong-trial.db
+STATE=/tmp/wong-trial.run
+EVIDENCE="${KAMAR_EVIDENCE:-/tmp/wong-trial-evidence}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLAYWRIGHT_VERSION="${PLAYWRIGHT_VERSION:-1.64.1}"
+
+die() { echo "wong-trial: $*" >&2; exit 1; }
+run_dir() { [[ -f $STATE ]] || die "no trial: run wong-trial init"; cat "$STATE"; }
+iso() { local run; run=$(run_dir); env -u WONG_BRAIN -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR HOME="$run/home" "$run/wong" "$@"; }
+step() {
+	mkdir -p "$EVIDENCE"
+	local n; n=$(printf '%02d' $(( $(find "$EVIDENCE" -maxdepth 1 -name '[0-9][0-9]-*.txt' | wc -l) + 1 )))
+	echo "$EVIDENCE/$n-$(echo "$1" | tr -cs 'a-zA-Z0-9' '-' | sed 's/-$//').txt"
+}
+logmd() { mkdir -p "$EVIDENCE"; printf '%s\n' "$@" >> "$EVIDENCE/log.md"; }
+redact() { sed -E 's/wong_[A-Za-z0-9_-]{8,}/wong_<token>/g'; }
+record() {
+	local name=$1 input=$2; shift 2
+	local file out err code=0 run; run=$(run_dir)
+	file=$(step "$name"); out=$(mktemp); err=$(mktemp)
+	if [[ -n $input ]]; then printf '%s' "$input" | iso "$@" >"$out" 2>"$err" || code=$?
+	else iso "$@" >"$out" 2>"$err" </dev/null || code=$?; fi
+	{
+		echo "\$ env -u WONG_BRAIN -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR HOME=$run/home wong $*"
+		echo "cwd: $PWD"
+		[[ -n $input ]] && { echo "--- stdin"; printf '%s\n' "$input"; }
+		echo "--- stdout"; cat "$out"; echo
+		echo "--- stderr"; cat "$err"
+		echo "--- exit code: $code"
+	} | redact >"$file"
+	cat "$out"; cat "$err" >&2
+	rm -f "$out" "$err"
+	logmd "- \`wong $*\` (exit $code): $(basename "$file")"
+	return "$code"
+}
+serve_pid() {
+	local run pid; run=$(run_dir)
+	[[ -f $run/serve.pid ]] || return 1
+	pid=$(cat "$run/serve.pid")
+	tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q -- "serve --db $DB --addr $ADDR" || return 1
+	echo "$pid"
+}
+
+cmd_init() {
+	[[ -f $STATE ]] && die "a trial is already set up in $(cat "$STATE"): run wong-trial cleanup first"
+	local root run; root=$(git -C "$HERE" rev-parse --show-toplevel)
+	run=$(mktemp -d /tmp/wong-trial.XXXXXX); mkdir "$run/home"
+	(cd "$root" && go build -o "$run/wong" ./cmd/wong)
+	echo "$run" >"$STATE"
+	local file; file=$(step init)
+	{
+		echo "checkout: $root"
+		echo "commit: $(git -C "$root" rev-parse --short HEAD) ($(git -C "$root" status --porcelain | wc -l) uncommitted paths)"
+		echo "run: $run"
+		echo "HOME: $run/home"
+		echo "version: $(iso --version)"
+	} | tee "$file"
+	logmd "# wong trial $(date -Iseconds)" "" "- init: $(basename "$file")"
+}
+
+cmd_seed() {
+	local run repo; run=$(run_dir); repo="$run/home/code/acme-api"
+	mkdir -p "$repo/app/billing"
+	printf 'def handle(event):\n    pass\n' >"$repo/app/billing/webhooks.py"
+	git -C "$repo" init -q
+	git -C "$repo" add -A
+	git -C "$repo" -c user.name=trial -c user.email=trial@example.com commit -qm init
+	cd "$repo"
+	record link-acme "" link --project acme
+	record note-use-uv "Use uv for Python, never pip." note write --to me --name use-uv \
+		--description "Use uv for Python, never pip" --kind preference
+	record note-stripe-retries "Retrying a failed charge without the idempotency key charges twice." note write --to acme \
+		--name stripe-retries --description "Retrying a failed charge without the idempotency key charges twice" \
+		--kind pitfall --tag billing --source file:acme-api/app/billing/webhooks.py
+	record note-billing-webhooks "Stripe webhooks are handled in app/billing/webhooks.py, see [[stripe-retries]]." note write --to acme \
+		--name billing-webhooks --description "Stripe webhooks are handled in app/billing/webhooks.py" \
+		--kind reference --tag billing --source file:acme-api/app/billing/webhooks.py
+	record check "" check
+}
+
+cmd_serve() {
+	local run; run=$(run_dir)
+	serve_pid >/dev/null && die "the trial server is already running"
+	if ss -ltn "sport = :$PORT" | grep -q LISTEN; then die "port $PORT is taken by something this trial did not start; leave it alone"; fi
+	iso serve --db "$DB" --new-token laptop >"$run/laptop.token"
+	iso serve --db "$DB" --new-token browser >"$run/browser.token"
+	chmod 600 "$run"/*.token
+	(cd "$run" && env -u WONG_BRAIN -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR HOME="$run/home" \
+		setsid -f "$run/wong" serve --db "$DB" --addr "$ADDR" >"$run/serve.log" 2>&1 </dev/null)
+	for _ in $(seq 1 50); do
+		grep -q 'msg=serving' "$run/serve.log" && curl -fsS -o /dev/null "$URL/login" && break
+		sleep 0.2
+	done
+	curl -fsS -o /dev/null "$URL/login" || { cat "$run/serve.log"; die "the server did not come up"; }
+	ss -ltnpH "sport = :$PORT" | sed -nE 's/.*pid=([0-9]+),.*/\1/p' | head -1 >"$run/serve.pid"
+	serve_pid >/dev/null || die "what listens on $ADDR is not the server this trial started"
+	cp "$run/serve.log" "$(step serve-log)"
+	logmd "- serve: pid $(cat "$run/serve.pid") on $URL, db $DB"
+	record remote "$(cat "$run/laptop.token")" remote "$URL"
+	record push "" push
+	record tasks "" tasks
+}
+
+cmd_doctor() {
+	local file code=0; run_dir >/dev/null; file=$(step doctor)
+	doctor_checks >"$file" || code=$?
+	cat "$file"
+	logmd "- doctor (exit $code): $(basename "$file")"
+	return "$code"
+}
+
+doctor_checks() {
+	local run ok=0; run=$(run_dir)
+	say() { printf '%-8s %s\n' "$1" "$2"; [[ $1 == FAIL ]] && ok=1; return 0; }
+	[[ -x $run/wong ]] && say ok "binary $run/wong: $(iso --version)" || say FAIL "no binary in $run"
+	[[ -d $run/home/.wong ]] && say ok "brain $run/home/.wong ($(find "$run/home/.wong" -name '*.md' -not -name MEMORY.md | wc -l) notes)" || say FAIL "no brain yet: run wong-trial seed"
+	local v; for v in WONG_BRAIN XDG_CONFIG_HOME CLAUDE_CONFIG_DIR; do [[ -z ${!v:-} ]] || say note "$v is set in this shell; the helper unsets it for wong"; done
+	local pid
+	if pid=$(serve_pid); then
+		say ok "server pid $pid: $(tr '\0' ' ' <"/proc/$pid/cmdline")"
+		ss -ltnp "sport = :$PORT" | grep -q "pid=$pid," && say ok "$ADDR is ours" || say FAIL "$ADDR is not owned by pid $pid"
+		[[ $(curl -s -o /dev/null -w '%{http_code}' "$URL/login") == 200 ]] && say ok "$URL/login answers 200" || say FAIL "$URL/login does not answer"
+		grep -q "$URL" "$run/home/.config/wong/remote.yaml" 2>/dev/null && say ok "the trial HOME syncs with $URL" || say FAIL "the trial HOME is not connected to $URL"
+		iso tasks >/dev/null 2>&1 && say ok "the laptop token works (wong tasks)" || say FAIL "wong tasks fails against $URL"
+	else
+		say none "no trial server: run wong-trial serve for the server and the dashboard"
+	fi
+	return $ok
+}
+
+cmd_payload() {
+	local run repo event=${1:?event} tool=${2:-} file=${3:-} id=${WONG_TRIAL_SESSION:-trial-1}; run=$(run_dir); repo="$run/home/code/acme-api"
+	case $event in
+	session-start)
+		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"SessionStart","source":"startup"}\n' "$id" "$run" "$repo" ;;
+	pre-tool-use | post-tool-use)
+		local name; [[ $event == pre-tool-use ]] && name=PreToolUse || name=PostToolUse
+		tool=${tool:-Read}; file=${file:-$repo/app/billing/webhooks.py}
+		[[ $file == /* ]] || file="$repo/$file"
+		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"%s","tool_name":"%s","tool_input":{"file_path":"%s"}}\n' \
+			"$id" "$run" "$repo" "$name" "$tool" "$file" ;;
+	session-end)
+		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$id" "$run" "$repo" ;;
+	*) die "unknown event $event: session-start, pre-tool-use, post-tool-use or session-end" ;;
+	esac
+}
+
+cmd_hook() {
+	local event=${1:?event} json=${2:-} run; run=$(run_dir)
+	[[ -n $json ]] || json=$(cmd_payload "$event")
+	cd "$(printf '%s' "$json" | sed -nE 's/.*"cwd":"([^"]*)".*/\1/p')"
+	record "hook-$event" "$json" hook "$event" --agent claude
+}
+
+cmd_panel() {
+	local run bin; run=$(run_dir)
+	serve_pid >/dev/null || die "no trial server: run wong-trial serve"
+	bin=$(npx -y -p "playwright@$PLAYWRIGHT_VERSION" -c 'echo ${PATH%%:*}')
+	mkdir -p "$EVIDENCE"
+	local n code=0; n=p$(printf '%02d' $(( $(cat "$EVIDENCE/panel.txt" 2>/dev/null | grep -c '^== panel run') + 1 )))
+	echo "== panel run $n ${PANEL_TAG:-} ${PANEL_THEME:-light} ${PANEL_WIDTH:-1280}${PANEL_EDIT:+ edit $PANEL_EDIT}" >>"$EVIDENCE/panel.txt"
+	WONG_URL="$URL" WONG_TOKEN_FILE="$run/browser.token" EVIDENCE="$EVIDENCE" PANEL_RUN="$n" NODE_PATH="$(dirname "$bin")" \
+		node "$HERE/panel.mjs" "$@" | tee -a "$EVIDENCE/panel.txt" || code=$?
+	logmd "- panel $n (exit $code) ${PANEL_TAG:-} ${PANEL_THEME:-light}${PANEL_EDIT:+, edit $PANEL_EDIT}: ${*:-/ /notes/projects/acme/stripe-retries.md /graph} (panel.txt, panel-$n-*.png, panel-$n-*.aria.txt)"
+	return "$code"
+}
+
+cmd_brain() {
+	local run file; run=$(run_dir); file=$(step brain)
+	{
+		echo "files under $run/home/.wong and $run/home/.config/wong:"
+		(cd "$run/home" && find .wong .config/wong -type f 2>/dev/null | sort)
+		for f in "$run"/home/.wong/.wong/*.json; do [[ -f $f ]] && { echo; echo "--- ${f#"$run/home/"}"; cat "$f"; echo; }; done
+	} | redact | tee "$file"
+	logmd "- brain state: $(basename "$file")"
+}
+
+cmd_cleanup() {
+	[[ -f $STATE ]] || { echo "no trial to clean up"; exit 0; }
+	local run pid; run=$(cat "$STATE")
+	if pid=$(serve_pid); then
+		kill "$pid"
+		for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+	fi
+	[[ -f $run/serve.log ]] && mkdir -p "$EVIDENCE" && cp "$run/serve.log" "$EVIDENCE/serve-final.log"
+	rm -rf "$run" "$DB" "$DB"-* "$DB".*
+	rm -f "$STATE"
+	logmd "- cleanup: server stopped, $run and $DB removed"
+	echo "cleaned up; evidence kept in $EVIDENCE"
+}
+
+case ${1:-} in
+init | seed | serve | doctor | payload | hook | panel | brain | cleanup) c=$1; shift; "cmd_$c" "$@" ;;
+wong)
+	shift
+	input=""; [[ -t 0 ]] || input=$(cat)
+	record "wong-${1:-}" "$input" "$@" ;;
+*) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
