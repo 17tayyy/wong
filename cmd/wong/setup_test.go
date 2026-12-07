@@ -342,7 +342,7 @@ func TestSetupAddsWongToCursor(t *testing.T) {
 	if config.Version != 1 || len(config.Hooks["stop"]) != 1 || config.Hooks["stop"][0].Command != "[ -x ~/x.sh ] && ~/x.sh >/dev/null" {
 		t.Errorf("hooks.json lost another tool's hook:\n%s", first)
 	}
-	for event, want := range map[string]string{"sessionStart": "session-start", "sessionEnd": "session-end", "preToolUse": "pre-tool-use", "postToolUse": "post-tool-use"} {
+	for event, want := range map[string]string{"sessionStart": "session-start", "sessionEnd": "session-end", "beforeSubmitPrompt": "user-prompt-submit", "preToolUse": "pre-tool-use", "postToolUse": "post-tool-use"} {
 		if h := config.Hooks[event]; len(h) != 1 || h[0].Command != "wong hook "+want+" --agent cursor" || h[0].Timeout == 0 {
 			t.Errorf("%s = %+v", event, h)
 		}

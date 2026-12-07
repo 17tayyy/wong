@@ -31,7 +31,7 @@ func newRootCmd() *cobra.Command {
 	brain := root.PersistentFlags().String("brain", cmp.Or(os.Getenv("WONG_BRAIN"), filepath.Join(home, ".wong")), "brain directory (or WONG_BRAIN)")
 	root.AddCommand(newSetupCmd(home, brain), newImportCmd(home, brain), newCheckCmd(brain), newLinkCmd(home, brain), newNoteCmd(home, brain),
 		newTagsCmd(brain), newObsidianCmd(brain), newTidyCmd(brain), newSkillsCmd(home, brain), newServeCmd(), newRemoteCmd(), newOpenCmd(brain), newTasksCmd(brain), newMCPCmd(brain), newHookCmd(home, brain), newKeysCmd(brain), newMoveCmd(brain),
-		newPrecheckCmd(home, brain), newGitHubAppCmd())
+		newPrecheckCmd(home, brain), newGitHubAppCmd(), newEvalCmd(brain))
 	root.AddCommand(newSyncCmds(brain)...)
 	return root
 }
