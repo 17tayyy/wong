@@ -40,7 +40,7 @@
     let width = 0;
     let height = 0;
     const dpr = () => window.devicePixelRatio || 1;
-    const radius = (n) => (opts.local ? 5 : 3) + Math.sqrt(n.deg) * (opts.local ? 1.8 : 1.6);
+    const radius = (n) => (n.tag ? 2.5 : opts.local ? 5 : 4) + Math.sqrt(n.deg) * (opts.local ? 1.8 : 2);
     const steps = () => Math.round(Math.min(300, Math.max(80, 60000 / Math.max(1, shown.size))));
     const live = (e) => shown.has(e.a) && shown.has(e.b);
 
@@ -104,7 +104,7 @@
         const dy = e.b.y + e.b.vy - e.a.y - e.a.vy || 1e-6;
         const l = Math.hypot(dx, dy);
         const strength = 1 / Math.max(1, Math.min(e.a.deg, e.b.deg));
-        const pull = ((l - (opts.local ? 60 : e.tag ? 36 : 46)) / l) * alpha * strength;
+        const pull = ((l - (opts.local ? 60 : e.tag ? 30 : 58)) / l) * alpha * strength;
         const bias = e.a.deg / (e.a.deg + e.b.deg || 1);
         e.b.vx -= dx * pull * bias;
         e.b.vy -= dy * pull * bias;
@@ -132,9 +132,41 @@
           b.vy -= dy * f;
         }
       }
+      const shelves = new Map();
       for (const n of visible) {
-        n.vx -= n.x * 0.04 * alpha;
-        n.vy -= n.y * 0.04 * alpha;
+        if (n.tag) continue;
+        const m = shelves.get(n.s) || { x: 0, y: 0, count: 0 };
+        m.x += n.x;
+        m.y += n.y;
+        m.count++;
+        shelves.set(n.s, m);
+      }
+      for (const n of visible) {
+        const m = !n.tag && shelves.get(n.s);
+        if (!m || m.count < 2) continue;
+        n.vx += (m.x / m.count - n.x) * 0.03 * alpha;
+        n.vy += (m.y / m.count - n.y) * 0.03 * alpha;
+      }
+      for (let i = 0; i < visible.length; i++) {
+        const a = visible[i];
+        for (let j = i + 1; j < visible.length; j++) {
+          const b = visible[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const l = Math.hypot(dx, dy) || 1;
+          const room = radius(a) + radius(b) + 20;
+          if (l >= room) continue;
+          const push = ((room - l) / l) * 0.5;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+      }
+      const aspect = Math.min(2.2, Math.max(1, width / Math.max(1, height)));
+      for (const n of visible) {
+        n.vx -= n.x * (0.06 / aspect) * alpha;
+        n.vy -= n.y * 0.06 * alpha;
         if (n === drag?.node) {
           n.vx = n.vy = 0;
           continue;
@@ -172,17 +204,19 @@
       const lit = hover || (found.size ? null : focus);
       const near = lit ? lit.near : null;
       const dim = (n) => (lit && n !== lit && !near.has(n)) || (found.size && !found.has(n));
-      ctx.lineWidth = 1;
+      ctx.lineCap = 'round';
       for (const e of edges) {
         if (!live(e)) continue;
         const on = lit && (e.a === lit || e.b === lit);
-        ctx.globalAlpha = on ? 1 : dim(e.a) || dim(e.b) ? 0.12 : e.tag ? 0.45 : 0.7;
-        ctx.strokeStyle = on ? colors.accent : colors.line;
+        const same = !e.tag && colorOf(e.a) === colorOf(e.b);
+        ctx.globalAlpha = on ? 0.95 : dim(e.a) || dim(e.b) ? 0.08 : e.tag ? 0.35 : same ? 0.42 : 0.5;
+        ctx.strokeStyle = on ? colors.accent : same ? colorOf(e.a) : colors.line;
+        ctx.lineWidth = on ? 1.6 : e.tag ? 1 : 1.3;
         const [x1, y1] = screen(e.a);
         const [x2, y2] = screen(e.b);
         ctx.beginPath();
         ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.quadraticCurveTo((x1 + x2) / 2 - (y2 - y1) * 0.12, (y1 + y2) / 2 + (x2 - x1) * 0.12, x2, y2);
         ctx.stroke();
       }
       const size = (n) => radius(n) * Math.min(1.6, Math.max(0.7, view.k));
@@ -191,6 +225,11 @@
         const [x, y] = screen(n);
         if (x < -40 || y < -40 || x > width + 40 || y > height + 40) continue;
         const r = size(n);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = colors.bg;
+        ctx.beginPath();
+        ctx.arc(x, y, r + (n.st ? 6 : 2.5), 0, Math.PI * 2);
+        ctx.fill();
         ctx.globalAlpha = dim(n) ? 0.18 : 1;
         ctx.fillStyle = n === lit || found.has(n) ? colors.accent : colorOf(n);
         ctx.beginPath();
@@ -201,32 +240,42 @@
           ctx.lineWidth = 2;
           ctx.strokeStyle = n.st === 'stale' ? colors.red : colors.yellow;
           ctx.beginPath();
-          ctx.arc(x, y, r + 2.5, 0, Math.PI * 2);
+          ctx.arc(x, y, r + 3.75, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.lineWidth = 1;
         }
       }
-      ctx.font = `${opts.local ? 11.5 : 12}px ${colors.font}`;
+      ctx.font = `500 ${opts.local ? 11.5 : 12}px ${colors.font}`;
+      ctx.lineJoin = 'round';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      const placed = [];
       const wanted = (n) => n === lit || (near && near.has(n)) || found.has(n);
       const order = nodes.filter((n) => shown.has(n)).sort((a, b) => wanted(b) - wanted(a) || b.deg - a.deg);
+      const placed = [];
+      const dots = order.map((n) => {
+        const [x, y] = screen(n);
+        const r = size(n) + (n.st ? 4 : 1);
+        return { n, box: [x - r, y - r, x + r, y + r] };
+      });
       for (const n of order) {
         const must = wanted(n);
         if (!must && !opts.local && view.k < 0.8 && n.deg < 4) continue;
         const [x, y] = screen(n);
         const name = n.n.length > 28 ? n.n.slice(0, 27) + '…' : n.n;
         const w = ctx.measureText(name).width;
-        const offset = size(n) + (n.st ? 5 : 3);
+        const offset = size(n) + (n.st ? 7 : 4);
         const box = [x - w / 2 - 2, y + offset - 1, x + w / 2 + 2, y + offset + 14];
-        if (!must && placed.some((o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1])) continue;
+        const hits = (o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1];
+        if (!must && (placed.some(hits) || dots.some((d) => d.n !== n && hits(d.box)))) continue;
         placed.push(box);
         ctx.globalAlpha = dim(n) ? 0.25 : 1;
-        ctx.fillStyle = n === lit ? colors.text : colors.muted;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = colors.bg;
+        ctx.strokeText(name, x, y + offset);
+        ctx.fillStyle = n === lit || (!n.tag && n.deg >= 3) ? colors.text : colors.muted;
         ctx.fillText(name, x, y + offset);
       }
       ctx.globalAlpha = 1;
+      ctx.lineWidth = 1;
     }
 
     function at(px, py) {
