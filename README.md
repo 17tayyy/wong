@@ -392,8 +392,11 @@ Linear from the same page:
   cite files it removes or moves, and how many pitfalls are noted on files it changes,
   never which notes. On a sealed brain the check waits until one of your machines
   answers it: when it next starts an agent session in that project, runs `wong tasks`, or
-  has `wong open` running. GitHub sends pushes only to apps that may read code; wong reads
-  the lists of files, never what they hold.
+  has `wong open` running. If none has within a day, the check is skipped so it no longer
+  holds the pull request, and a late answer still shows. When no machine has synced the
+  brain for a week, or the brain moved to another server, the check is skipped at once.
+  GitHub sends pushes only to apps that may read code; wong reads the lists of files,
+  never what they hold.
 - **Linear.** With `WONG_LINEAR_CLIENT_ID` and `WONG_LINEAR_WEBHOOK_SECRET` from a Linear
   OAuth application, **Connect Linear** lets wong read a workspace. The issues that close
   reach the brain, and the machines get a read-only token that renews itself each day,
