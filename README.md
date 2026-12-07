@@ -196,10 +196,11 @@ the machine:
 | Cursor | wong's hooks in `~/.cursor/hooks.json` and the skill in `~/.cursor/skills` |
 | OpenCode | A plugin in `~/.config/opencode/plugins`, for OpenCode 1 and 2, and the skill |
 
-Each one calls `wong hook` when a session starts, before it reads or edits a file, after
-it writes a note and when the session ends. OpenCode can only add to a tool's result, so
-there the notes on a file come right after it reads it, and its session ends with each
-turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
+Each one calls `wong hook` when a session starts, with each message of the user, before it
+reads or edits a file, after it writes a note and when the session ends. A message brings
+the notes of the project that have to do with it, once per session. OpenCode can only add
+to a tool's result, so there the notes on a file come right after it reads it, a message
+brings none, and its session ends with each turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
 reach the brain over [MCP](#mcp).
 
 ## What the agent sees

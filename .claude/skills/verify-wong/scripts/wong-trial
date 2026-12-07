@@ -7,6 +7,7 @@
 #   wong-trial doctor                read-only: is this trial worth driving?
 #   wong-trial wong <args>...        run the trial's wong, isolated, and record command, stdout, stderr and exit code
 #   wong-trial payload <event> [tool] [file]   print the JSON Claude Code sends for an event; WONG_TRIAL_SESSION sets session_id
+#   wong-trial payload user-prompt-submit [message]   the same for a message of the user
 #   wong-trial hook <event> [json]   pipe json (default: wong-trial payload <event>) to wong hook <event> --agent claude, and record it
 #   wong-trial panel [path]...       sign in to the dashboard in Chromium and capture screenshots and ARIA snapshots of each path
 #   wong-trial brain                 list the files of the trial brain and dump wong's own state (.wong/.wong/*.json)
@@ -159,9 +160,12 @@ cmd_payload() {
 		[[ $file == /* ]] || file="$repo/$file"
 		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"%s","tool_name":"%s","tool_input":{"file_path":"%s"}}\n' \
 			"$id" "$run" "$repo" "$name" "$tool" "$file" ;;
+	user-prompt-submit)
+		local prompt=${tool:-retrying a failed charge charges the customer twice}; prompt=${prompt//\\/\\\\}; prompt=${prompt//\"/\\\"}
+		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"%s"}\n' "$id" "$run" "$repo" "$prompt" ;;
 	session-end)
 		printf '{"session_id":"%s","transcript_path":"%s/transcript.jsonl","cwd":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$id" "$run" "$repo" ;;
-	*) die "unknown event $event: session-start, pre-tool-use, post-tool-use or session-end" ;;
+	*) die "unknown event $event: session-start, user-prompt-submit, pre-tool-use, post-tool-use or session-end" ;;
 	esac
 }
 

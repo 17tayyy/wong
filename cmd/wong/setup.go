@@ -445,6 +445,7 @@ var cursorHooks = []struct {
 }{
 	{"sessionStart", "", "session-start", 30},
 	{"sessionEnd", "", "session-end", 10},
+	{"beforeSubmitPrompt", "", "user-prompt-submit", 5},
 	{"preToolUse", "^(Read|Write|Delete|Shell)$", "pre-tool-use", 5},
 	{"postToolUse", "^Write$", "post-tool-use", 5},
 }

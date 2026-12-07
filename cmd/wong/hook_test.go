@@ -13,7 +13,7 @@ func TestHookNeverFailsTheSession(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	for _, input := range []string{"not json", `{"cwd": "` + home + `", "session_id": "s"}`} {
-		for _, event := range []string{"session-start", "session-end"} {
+		for _, event := range []string{"session-start", "session-end", "user-prompt-submit"} {
 			cmd := newRootCmd()
 			var out bytes.Buffer
 			cmd.SetOut(&out)
@@ -38,7 +38,7 @@ func TestClaudeHooksStayQuietInCursor(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	for _, event := range []string{"session-start", "pre-tool-use", "post-tool-use", "session-end"} {
+	for _, event := range []string{"session-start", "pre-tool-use", "post-tool-use", "user-prompt-submit", "session-end"} {
 		cmd := newRootCmd()
 		var out bytes.Buffer
 		cmd.SetOut(&out)

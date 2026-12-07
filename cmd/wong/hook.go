@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,13 +20,14 @@ import (
 func newHookCmd(home string, brain *string) *cobra.Command {
 	var agent string
 	var detached bool
+	kinds := []string{"session-start", "session-end", "pre-tool-use", "post-tool-use", "user-prompt-submit"}
 	cmd := &cobra.Command{
-		Use:       "hook session-start|session-end|pre-tool-use|post-tool-use",
+		Use:       "hook session-start|session-end|pre-tool-use|post-tool-use|user-prompt-submit",
 		Short:     "Answer the hooks of Claude Code, Codex, Cursor and OpenCode (wong setup installs them)",
 		Args:      cobra.ExactArgs(1),
-		ValidArgs: []string{"session-start", "session-end", "pre-tool-use", "post-tool-use"},
+		ValidArgs: kinds,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !slices.Contains([]string{"session-start", "session-end", "pre-tool-use", "post-tool-use"}, args[0]) {
+			if !slices.Contains(kinds, args[0]) {
 				return fmt.Errorf("unknown hook %q", args[0])
 			}
 			if !slices.Contains([]hook.Agent{hook.Claude, hook.Codex, hook.Cursor, hook.OpenCode}, hook.Agent(agent)) {
@@ -67,6 +69,9 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			case "post-tool-use":
 				fmt.Fprint(cmd.OutOrStdout(), hook.NoteWritten(in, env))
 				return nil
+			case "user-prompt-submit":
+				fmt.Fprint(cmd.OutOrStdout(), promptContext(env.Agent, hook.PromptNotes(in, env, promptPick)))
+				return nil
 			}
 			if c := linearClient(cmd.Context(), *brain, cmd.ErrOrStderr()); c != nil {
 				env.Tracker = c
@@ -90,6 +95,28 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 	cmd.Flags().BoolVar(&detached, "detached", false, "")
 	cmd.Flags().MarkHidden("detached")
 	return cmd
+}
+
+// promptPick is how many notes each message of the user brings at most, from what score and how close to the best one.
+var promptPick = hook.Pick{Max: 5, MinScore: 6, BestShare: 0.8}
+
+// promptContext is the answer to the hook of each message that adds notes to the session's context: nothing when there
+// are none, for Cursor, which needs JSON, an empty object, and for OpenCode's plugin the bare text.
+func promptContext(agent hook.Agent, notes string) string {
+	var out []byte
+	switch {
+	case agent == hook.Cursor && notes == "":
+		return "{}"
+	case agent == hook.Cursor:
+		out, _ = json.Marshal(map[string]string{"additional_context": notes})
+	case agent == hook.OpenCode:
+		return notes
+	case notes == "":
+		return ""
+	default:
+		out, _ = json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": "UserPromptSubmit", "additionalContext": notes}})
+	}
+	return string(out)
 }
 
 // detach runs wong again with args and input on its stdin, in a session of its own, and returns without waiting for it.
