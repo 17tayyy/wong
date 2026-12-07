@@ -65,7 +65,11 @@ func printEval(out io.Writer, results []memory.EvalResult) {
 		fmt.Fprintf(out, "%-4d %-7s %-5s %s\n", i+1, fmt.Sprintf("%d/%d", r.Found, wanted), first,
 			shorten(strings.Join(strings.Fields(r.Case.Text+" "+strings.Join(r.Case.Paths, " ")), " "), 90))
 		if r.Found < wanted {
-			fmt.Fprintf(out, "     wanted %s; came %s\n", strings.Join(r.Case.Want, ", "), strings.Join(r.Top, ", "))
+			came := "nothing"
+			if len(r.Top) > 0 {
+				came = strings.Join(r.Top, ", ")
+			}
+			fmt.Fprintf(out, "     wanted %s; came %s\n", strings.Join(r.Case.Want, ", "), came)
 		}
 	}
 	t := memory.Total(results)

@@ -177,6 +177,13 @@ func TestEvalSaysWhatTheSearchFinds(t *testing.T) {
 	if err != nil || !strings.Contains(out, "1    0/1     -     the api returns a product twice\n     wanted deploy-viernes; came api-paginacion") {
 		t.Errorf("eval with the cases of wong's config folder: %v\n%s", err, out)
 	}
+	if err := os.WriteFile(own, []byte("shelf: demo\ncases:\n  - text: zzz qqq\n    want: [deploy-viernes]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, "--brain", brain, "eval")
+	if err != nil || !strings.Contains(out, "     wanted deploy-viernes; came nothing\n") {
+		t.Errorf("eval of a case the search finds nothing for: %v\n%s", err, out)
+	}
 	if _, err := run(t, "--brain", filepath.Join(home, "none"), "eval", filepath.Join(sample, "cases.yaml")); err == nil {
 		t.Error("eval on a brain without the shelf passed")
 	}
