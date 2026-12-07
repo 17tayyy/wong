@@ -31,7 +31,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/graph-dark.png">
-  <img src=".github/assets/graph-light.png" alt="The wong dashboard showing a brain as a graph: notes coloured by project, tags as square nodes, and outdated notes ringed in red and yellow">
+  <img src=".github/assets/graph-light.png" alt="The wong dashboard showing a brain as a graph: notes grouped and coloured by project, joined by curved links, and outdated notes ringed in red and yellow">
 </picture>
 
 ## Install
