@@ -17,15 +17,20 @@
     {{if .Entries}}
     <div class="table-wrap">
     <table class="db">
-      <thead><tr><th scope="col" class="c-name">Name</th><th scope="col" class="c-kind">Kind</th><th scope="col" class="c-status">Status</th><th scope="col" class="c-date">Verified</th><th scope="col" class="c-date c-edited">Last edited</th></tr></thead>
+      <thead><tr><th scope="col" class="c-name">Name</th><th scope="col" class="c-kind">Kind</th><th scope="col" class="c-status">Status</th>{{if eq $.Filter "read"}}<th scope="col" class="c-date">Reads</th><th scope="col" class="c-date c-edited">Last read</th>{{else}}<th scope="col" class="c-date">Verified</th><th scope="col" class="c-date c-edited">Last edited</th>{{end}}</tr></thead>
       <tbody>
         {{range .Entries}}
         <tr{{template "noteData" .}}>
           <td class="name"><a href="{{notePath .Path}}">{{icon "file-text"}}<span data-label>{{.Name}}</span></a>{{with .Changed}}<a class="edited inline" href="/changes/{{.Seq}}">{{.Action}} {{when .When}} · {{who .Machine}}</a>{{end}}</td>
           <td class="c-kind">{{with .Kind}}<span class="pill gray">{{.}}</span>{{end}}</td>
           <td class="status"{{with .Issues}} title="{{range .}}{{.Message}} {{end}}"{{end}}>{{template "status" .}}</td>
+          {{if eq $.Filter "read"}}
+          <td class="c-date">{{.Reads}}</td>
+          <td class="c-date c-edited"><span class="muted">{{day .LastRead}}</span></td>
+          {{else}}
           <td class="c-date">{{if not .Verified.IsZero}}{{day .Verified}}{{end}}</td>
           <td class="c-date c-edited">{{with .Changed}}<a class="edited" href="/changes/{{.Seq}}">{{.Action}} {{when .When}} · {{who .Machine}}</a>{{else}}<span class="muted">{{day .Written}}</span>{{end}}</td>
+          {{end}}
         </tr>
         {{end}}
       </tbody>
@@ -42,7 +47,7 @@
     {{end}}
   </details>
   {{else}}
-  <p class="empty">{{if .Query}}No note mentions “{{.Query}}”.{{else if eq .Filter "pending"}}No note needs a correction.{{else if .Filter}}No note fits this view.{{else}}The brain is empty. Connect a machine with <code>wong setup {{.Origin}}</code>, or from <a href="{{.DeviceURL}}">Connect a machine</a>, and its memory comes here.{{end}}</p>
+  <p class="empty">{{if .Query}}No note mentions “{{.Query}}”.{{else if eq .Filter "pending"}}No note needs a correction.{{else if eq .Filter "read"}}No session has read a note yet.{{else if .Filter}}No note fits this view.{{else}}The brain is empty. Connect a machine with <code>wong setup {{.Origin}}</code>, or from <a href="{{.DeviceURL}}">Connect a machine</a>, and its memory comes here.{{end}}</p>
   {{end}}
 </div>
 {{end}}

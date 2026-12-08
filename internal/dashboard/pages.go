@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -295,7 +296,12 @@ func (d *Dashboard) library(w http.ResponseWriter, r *http.Request, machine stri
 			}
 		}
 	}
+	if err := d.addReads(b); err != nil {
+		d.fail(w, err)
+		return
+	}
 	keep := map[string]func(entry) bool{
+		"read":    func(e entry) bool { return e.Reads > 0 },
 		"pending": func(e entry) bool { return len(e.Issues) > 0 },
 		"old":     func(e entry) bool { return time.Since(e.AsOf()) > 60*24*time.Hour },
 		"week":    func(e entry) bool { return e.Changed != nil },
@@ -321,6 +327,9 @@ func (d *Dashboard) library(w http.ResponseWriter, r *http.Request, machine stri
 			}
 			kept.Entries = append(kept.Entries, e)
 		}
+		if p.Filter == "read" {
+			slices.SortStableFunc(kept.Entries, func(a, b entry) int { return cmp.Compare(b.Read, a.Read) })
+		}
 		if len(kept.Entries) > 0 || len(kept.Archive) > 0 {
 			shelves = append(shelves, kept)
 		}
@@ -330,6 +339,7 @@ func (d *Dashboard) library(w http.ResponseWriter, r *http.Request, machine stri
 		{"pending", "Needs correction", counts["pending"], true},
 		{"old", "Over 60 days", counts["old"], false},
 		{"week", "Changed this week", counts["week"], false},
+		{"read", "Most read", counts["read"], false},
 	}
 	p.Groups = shelves
 	p.Slips = b.slips()

@@ -33,3 +33,4 @@ Each feature file starts with an H1 and one paragraph on the user-visible behavi
 - [Session start](./hook-session-start.md): what Claude Code's agent is told when a session starts in a linked repo.
 - [Notes on a file](./hook-pre-tool-use.md): the notes an agent sees before it reads or edits a file.
 - [Notes on a message](./hook-user-prompt-submit.md): the notes each message of the user brings, and `wong eval`.
+- [Notes read](./note-reads.md): the reads each session sends at its end, the `Most read` of each `MEMORY.md` and of the dashboard, and how a sealed brain keeps them on the machine.
