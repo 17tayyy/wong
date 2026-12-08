@@ -234,3 +234,33 @@ func TestTheReadsOfASealedBrainNeverReachItsServer(t *testing.T) {
 		t.Errorf("a read sent to a sealed brain's server: %s", resp.Status)
 	}
 }
+
+func TestASealedBrainWithoutKeyOrStoreHereGivesNoUtilityAndNoError(t *testing.T) {
+	store, err := remote.Open(filepath.Join(t.TempDir(), "wong.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	srv := httptest.NewServer(remote.Handler(store, slog.New(slog.NewTextHandler(io.Discard, nil)), remote.Webhooks{}))
+	defer srv.Close()
+	client := func(name string) *remote.Client {
+		token, _ := store.NewToken(name)
+		c := remote.NewClient(srv.URL, token, 5*time.Second)
+		if c.Device, err = seal.NewDevice(); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	desktop := client("desktop")
+	key, _ := seal.NewKey()
+	recovery, _ := seal.RecoveryDevice(seal.NewRecovery())
+	if err := desktop.StartSeal(context.Background(), desktop.Device, recovery, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]*remote.Client{"with the key and no store here": desktop, "waiting for the key": client("laptop")} {
+		s := remote.NewHookServer(c, t.TempDir(), t.TempDir(), nil).(*remote.HookServer)
+		if u, err := s.NoteUtility(context.Background()); err != nil || u.Weight != 0 || len(u.Notes) != 0 {
+			t.Errorf("a machine %s: utility %+v, %v", name, u, err)
+		}
+	}
+}

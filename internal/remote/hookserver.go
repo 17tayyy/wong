@@ -50,7 +50,8 @@ func NewHookServer(c *Client, brain, home string, sealed Keeper) hook.Server {
 }
 
 // NoteReads sends the server the notes the sessions read, but those kept on this machine; those of a sealed brain go
-// to sealed, on this machine, and without it stay with the hooks.
+// to sealed, on this machine, and without it stay with the hooks. It pushes the brain first: the server orders the
+// indexes by the reads, after what the session wrote, and the session end's own push then finds nothing in its way.
 func (s *HookServer) NoteReads(ctx context.Context, reads []hook.Read) error {
 	if err := s.c.Unlock(ctx); err != nil {
 		return err
@@ -69,17 +70,21 @@ func (s *HookServer) NoteReads(ctx context.Context, reads []hook.Read) error {
 	if len(reads) == 0 {
 		return nil
 	}
+	_, _ = Push(ctx, s.c, s.brain)
 	return s.c.NoteReads(ctx, reads)
 }
 
-// NoteUtility is how the notes serve as the server has it, or for a sealed brain as sealed has it on this machine.
+// NoteUtility is how the notes serve as the server has it, or for a sealed brain as sealed has it on this machine;
+// none, with no error, for a sealed brain this machine has no key or no store of its own for.
 func (s *HookServer) NoteUtility(ctx context.Context) (search.Utilities, error) {
-	if err := s.c.Unlock(ctx); err != nil {
+	if err := s.c.Unlock(ctx); errors.Is(err, ErrLocked) {
+		return search.Utilities{}, nil
+	} else if err != nil {
 		return search.Utilities{}, err
 	}
 	if s.c.Key != nil {
 		if s.sealed == nil {
-			return search.Utilities{}, ErrSealedReads
+			return search.Utilities{}, nil
 		}
 		return s.sealed.NoteUtility(ctx)
 	}
