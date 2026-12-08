@@ -128,6 +128,16 @@ func TestTheServerDropsTheReadsOfNotesKeptOnTheMachine(t *testing.T) {
 	if len(reads) != 1 || reads[0].Path != "projects/acme/deploy.md" {
 		t.Errorf("the server keeps %+v", reads)
 	}
+
+	device, _ := seal.NewDevice()
+	key, _ := seal.NewKey()
+	recovery, _ := seal.RecoveryDevice(seal.NewRecovery())
+	if err := remote.NewClient(srv.URL, token, 5*time.Second).StartSeal(context.Background(), device, recovery, key, 1<<40); err != nil {
+		t.Fatal(err)
+	}
+	if reads, _ := store.Reads(time.Time{}); len(reads) != 0 {
+		t.Errorf("once sealed, the server still keeps the reads it had in the clear: %+v", reads)
+	}
 }
 
 // keeper keeps the reads a HookServer gives it, as this machine's store of a sealed brain does.
