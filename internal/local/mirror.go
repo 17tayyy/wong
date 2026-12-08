@@ -135,6 +135,7 @@ func Start(brain string, cloud *remote.Client, version string, log *slog.Logger)
 
 // Sync brings the server's changes into the folder now and then, with the webhooks' events, which it applies, the
 // folder's into the copy and the copy's edits into the folder, and sends the folder's changes to the server, encrypted.
+// Now and then it orders each shelf's index in the copy by the notes the sessions read, which only the copy keeps.
 func (m *Mirror) Sync(ctx context.Context) error {
 	toCloud := false
 	if time.Since(m.last) >= cloudEvery {
@@ -157,6 +158,11 @@ func (m *Mirror) Sync(ctx context.Context) error {
 	}
 	if _, err := remote.Push(ctx, m.local, m.brain); err != nil {
 		return err
+	}
+	if toCloud {
+		if err := m.store.OrderIndexes(nil); err != nil {
+			m.log.Warn("local index order", "err", err)
+		}
 	}
 	res, err := remote.Pull(ctx, m.local, m.brain)
 	if err != nil {

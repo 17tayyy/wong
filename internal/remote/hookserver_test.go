@@ -77,7 +77,7 @@ func TestSessionEndRecordsTheGitHubRepos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home)
+	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home, nil)
 
 	if err := hook.SessionEnd(context.Background(), hook.Input{SessionID: "s", Cwd: repo}, env); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestSessionEndRecordsTheGitHubRepos(t *testing.T) {
 }
 
 func TestNewHookServerWithoutAClient(t *testing.T) {
-	if s := remote.NewHookServer(nil, t.TempDir(), t.TempDir()); s != nil {
+	if s := remote.NewHookServer(nil, t.TempDir(), t.TempDir(), nil); s != nil {
 		t.Errorf("NewHookServer(nil) = %v, want no server", s)
 	}
 }
@@ -120,14 +120,14 @@ func TestSessionsSyncThroughTheServer(t *testing.T) {
 		}
 		return remote.NewClient(srv.URL, token, 5*time.Second)
 	}
-	env.Server = remote.NewHookServer(client("desktop"), env.Brain, env.Home)
+	env.Server = remote.NewHookServer(client("desktop"), env.Brain, env.Home, nil)
 	if err := hook.SessionEnd(context.Background(), hook.Input{SessionID: "s1", Cwd: repo}, env); err != nil {
 		t.Fatal(err)
 	}
 
 	laptop := env
 	laptop.Brain = filepath.Join(t.TempDir(), "brain")
-	laptop.Server = remote.NewHookServer(client("laptop"), laptop.Brain, laptop.Home)
+	laptop.Server = remote.NewHookServer(client("laptop"), laptop.Brain, laptop.Home, nil)
 	got := hook.SessionStart(context.Background(), hook.Input{Cwd: repo}, laptop)
 
 	if data, err := os.ReadFile(filepath.Join(laptop.Brain, "projects", "acme", "a.md")); err != nil || !strings.Contains(string(data), "See [[gone]].") {
@@ -176,7 +176,7 @@ func TestSessionStartShowsTheServersTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home)
+	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home, nil)
 	if err := hook.SessionEnd(context.Background(), hook.Input{SessionID: "s", Cwd: repo}, env); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestSessionsKeepSecretsAndLocalNotesOffTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home)
+	env.Server = remote.NewHookServer(remote.NewClient(srv.URL, token, 5*time.Second), env.Brain, env.Home, nil)
 	write(t, filepath.Join(env.Brain, "projects", "acme", "ci.md"), "---\nname: ci\ndescription: d\n---\naws_access_key_id = "+awsKey+"\n")
 	write(t, filepath.Join(env.Brain, "projects", "acme", "home.md"), "---\nname: home\ndescription: d\nvisibility: local\n---\nSee [[nowhere]].\n")
 
@@ -284,14 +284,14 @@ func TestSessionStartOnASealedBrain(t *testing.T) {
 	laptop := env
 	laptop.Brain = filepath.Join(t.TempDir(), "brain")
 	laptopClient := client("laptop")
-	laptop.Server = remote.NewHookServer(laptopClient, laptop.Brain, laptop.Home)
+	laptop.Server = remote.NewHookServer(laptopClient, laptop.Brain, laptop.Home, nil)
 	if got := hook.SessionStart(context.Background(), hook.Input{Cwd: repo}, laptop); !strings.Contains(got, "this machine has no key yet") {
 		t.Errorf("a locked machine's session does not say so: %q", got)
 	}
 	if err := laptopClient.RequestKey(context.Background(), laptopClient.Device); err != nil {
 		t.Fatal(err)
 	}
-	env.Server = remote.NewHookServer(desktop, env.Brain, env.Home)
+	env.Server = remote.NewHookServer(desktop, env.Brain, env.Home, nil)
 	if got := hook.SessionStart(context.Background(), hook.Input{Cwd: repo}, env); !strings.Contains(got, "laptop waits for the key") {
 		t.Errorf("the desktop's session does not say the laptop waits: %q", got)
 	}

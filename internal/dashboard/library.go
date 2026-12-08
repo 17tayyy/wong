@@ -11,6 +11,7 @@ import (
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/noteuse"
 )
 
 // entry is one note of the library with what is wrong with it.
@@ -31,6 +32,11 @@ type entry struct {
 	Seq         int64
 	Valid       bool
 	Archived    bool
+	// Reads is how many times the sessions read the note while the server keeps its reads, the last at LastRead, and
+	// Read what they weigh now, the most recent the most.
+	Reads    int
+	LastRead time.Time
+	Read     float64
 }
 
 // issue is a finding on a note and who raised it: a machine's check or a webhook.
@@ -216,4 +222,28 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// addReads gives each note of b how the sessions read it, by the reads the server keeps.
+func (d *Dashboard) addReads(b *brain) error {
+	now := time.Now()
+	reads, err := d.store.Reads(noteuse.Since(now, remote.HalfLifeWeeks))
+	if err != nil {
+		return err
+	}
+	of := noteuse.Of(nil, reads, now, remote.HalfLifeWeeks)
+	for _, r := range reads {
+		if e := b.byPath[r.Path]; e != nil {
+			e.Reads++
+			if r.At.After(e.LastRead) {
+				e.LastRead = r.At
+			}
+		}
+	}
+	for p, u := range of {
+		if e := b.byPath[p]; e != nil {
+			e.Read = u.Read
+		}
+	}
+	return nil
 }

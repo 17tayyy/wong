@@ -341,18 +341,19 @@ func SessionEnd(ctx context.Context, in Input, env Env) error {
 	if env.Agent != OpenCode {
 		forget(env.Brain, in.SessionID)
 	}
+	_, saveErr := skills.Save(skills.Env{Brain: env.Brain, Home: env.Home, Repos: env.Repos})
+	err := errors.Join(saveErr, repos.WriteRemotes(env.Brain, env.Repos), commit(in, env))
+	if env.Server != nil {
+		err = errors.Join(err, env.Server.Push(ctx))
+	}
+	// The reads go once the brain is pushed: the server orders the indexes by them, after what this session wrote.
 	to := env.Reads
 	if rs, ok := env.Server.(ReadsServer); ok && to == nil {
 		to = rs
 	}
-	readsErr := sendReads(ctx, env.Brain, in.SessionID, env.Agent == OpenCode, to)
+	err = errors.Join(err, sendReads(ctx, env.Brain, in.SessionID, env.Agent == OpenCode, to))
 	if us, ok := to.(UtilityServer); ok {
-		readsErr = errors.Join(readsErr, keepUtility(ctx, env.Brain, us))
-	}
-	_, saveErr := skills.Save(skills.Env{Brain: env.Brain, Home: env.Home, Repos: env.Repos})
-	err := errors.Join(saveErr, readsErr, repos.WriteRemotes(env.Brain, env.Repos), commit(in, env))
-	if env.Server != nil {
-		err = errors.Join(err, env.Server.Push(ctx))
+		err = errors.Join(err, keepUtility(ctx, env.Brain, us))
 	}
 	return err
 }

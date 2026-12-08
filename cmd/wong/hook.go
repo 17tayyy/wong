@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/17tayyy/wong/internal/local"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/hook"
 	"github.com/17tayyy/wong/memory/repos"
@@ -80,7 +81,7 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
 			}
-			env.Server = remote.NewHookServer(client, *brain, home)
+			env.Server = remote.NewHookServer(client, *brain, home, local.Reads{Brain: *brain})
 			if args[0] == "session-start" {
 				fmt.Fprint(cmd.OutOrStdout(), hook.SessionStart(cmd.Context(), in, env))
 				return nil

@@ -367,7 +367,7 @@ var funcs = template.FuncMap{
 	},
 	"lineOp": func(op lineOp) string { return [...]string{"same", "added", "removed"}[op] },
 	"viewIcon": func(id string) string {
-		return map[string]string{"": "list-filter", "pending": "triangle-alert", "old": "clock", "week": "calendar"}[id]
+		return map[string]string{"": "list-filter", "pending": "triangle-alert", "old": "clock", "week": "calendar", "read": "eye"}[id]
 	},
 }
 

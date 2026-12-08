@@ -17,6 +17,8 @@ import (
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/internal/seal"
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/hook"
+	"github.com/17tayyy/wong/memory/search"
 )
 
 // Client talks to a wong server. With this machine's Device, it opens the key of a sealed brain the first time it
@@ -315,4 +317,50 @@ func (c *Client) send(ctx context.Context, method, path string, in any) (*http.R
 func failed(resp *http.Response) error {
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 	return fmt.Errorf("wong server: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+}
+
+// NoteReads sends the notes this machine's sessions read. A sealed brain gets none, since a read names its note; a
+// server too old to keep them drops them.
+func (c *Client) NoteReads(ctx context.Context, reads []hook.Read) error {
+	if err := c.Unlock(ctx); err != nil {
+		return err
+	}
+	if c.Key != nil {
+		return ErrSealedReads
+	}
+	resp, err := c.send(ctx, http.MethodPost, "/api/reads", readsRequest{Reads: reads})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNotFound, http.StatusMethodNotAllowed:
+		return nil
+	}
+	return failed(resp)
+}
+
+// NoteUtility is the utility of the notes as the server has it now; a sealed brain's server has none, and one too old
+// to keep the reads gives none.
+func (c *Client) NoteUtility(ctx context.Context) (search.Utilities, error) {
+	var out search.Utilities
+	if err := c.Unlock(ctx); err != nil {
+		return out, err
+	}
+	if c.Key != nil {
+		return out, ErrSealedReads
+	}
+	resp, err := c.send(ctx, http.MethodGet, "/api/utility", nil)
+	if err != nil {
+		return out, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		err = json.NewDecoder(resp.Body).Decode(&out)
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+	default:
+		err = failed(resp)
+	}
+	return out, err
 }

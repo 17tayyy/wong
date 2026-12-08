@@ -9,8 +9,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/hook"
 )
 
 const maxBody = 64 << 20
@@ -50,6 +52,14 @@ type eventsResponse struct {
 type findingsRequest struct {
 	Project  string          `json:"project"`
 	Findings []check.Finding `json:"findings"`
+}
+
+type readsRequest struct {
+	Reads []hook.Read `json:"reads"`
+}
+
+type readsResponse struct {
+	Kept int `json:"kept"`
 }
 
 type sealStart struct {
@@ -228,6 +238,39 @@ func Handler(brains Brains, log *slog.Logger, hooks Webhooks) http.Handler {
 			return
 		}
 		writeJSON(w, struct{}{})
+	}))
+	mux.HandleFunc("POST /api/reads", metered(func(w http.ResponseWriter, r *http.Request, s Session) {
+		var req readsRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		kept, err := s.Store.AddReads(s.Machine, req.Reads)
+		switch {
+		case errors.Is(err, ErrSealedReads):
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		case err != nil:
+			log.Error("reads", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if err := s.Store.OrderIndexes(ReadFolders(req.Reads)); err != nil {
+			log.Warn("reads: ordering the indexes", "err", err)
+		}
+		writeJSON(w, readsResponse{Kept: kept})
+	}))
+	mux.HandleFunc("GET /api/utility", metered(func(w http.ResponseWriter, _ *http.Request, s Session) {
+		u, err := s.Store.NoteUtility(time.Now())
+		switch {
+		case errors.Is(err, ErrSealedReads):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			log.Error("utility", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		default:
+			writeJSON(w, u)
+		}
 	}))
 	mux.HandleFunc("GET /api/events", metered(func(w http.ResponseWriter, r *http.Request, s Session) {
 		since, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)

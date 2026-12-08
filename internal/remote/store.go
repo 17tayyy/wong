@@ -184,7 +184,7 @@ func Open(file string) (*Store, error) {
 
 // migrate creates the schema and adds the columns that databases made by older versions lack.
 func migrate(db *sql.DB) error {
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + readsSchema); err != nil {
 		return err
 	}
 	for _, c := range []struct{ table, column, ddl string }{
