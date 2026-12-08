@@ -174,10 +174,13 @@ flowchart LR
   - leave work for a deploy that has already happened.
 - **Kept by the agents.** wong never calls a model. Its hooks bring the outdated notes
   into each session, and the agent fixes them with the `maintain-brain` skill.
-- **There when it matters.** When an agent opens a file, it sees the notes that cite that
-  file or apply to it: pitfalls first, and marked when they look outdated. When it saves a
-  note, wong tells it what the note is missing. Before a commit, `wong precheck` warns
-  about the pitfalls noted on the files it touches.
+- **There when it matters.** When you send a message, the agent gets the project's notes
+  on what it is about, each once a session. When it opens a file, it sees the notes that
+  cite that file or apply to it: pitfalls first, and marked when they look outdated. When
+  it saves a note, wong tells it what the note is missing. Before a commit, `wong
+  precheck` warns about the pitfalls noted on the files it touches.
+- **Learns what serves.** wong counts the notes each session reads. The search moves the
+  most useful up, and the brain's `MEMORY.md` files list the most read after the core.
 - **Your server.** `wong serve` is a single binary with SQLite, or a Docker image. It
   syncs your machines and keeps every version of every note. It also turns GitHub and Linear
   events into tasks, serves a dashboard and speaks MCP.
@@ -224,6 +227,17 @@ you have finished what the user asked, fix them with the wong:maintain-brain ski
 - projects/acme/old-invoice-pdf.md: app/billing/pdf.py deleted or moved in c5fadf0 on
   2026-10-05, after the note was last updated on 2026-09-15
 ```
+
+When you ask about a charge that went through twice:
+
+```text
+wong: notes of the brain's project "acme" that may bear on this message; read the ones
+that do before you answer:
+- stripe-retries (~/.wong/projects/acme/stripe-retries.md), a pitfall: Retrying a failed
+  charge without the idempotency key charges twice
+```
+
+A message on nothing the brain holds brings nothing, and a note comes once per session.
 
 When it is about to edit `app/billing/webhooks.py`:
 
@@ -342,6 +356,9 @@ machine's own copy, and the machines apply the webhooks' events as they sync. A 
 opens the notes itself once a machine with the key approves it. That works in Chrome,
 Edge or Firefox on a computer, and not yet in Safari or on an iPhone or iPad.
 
+The notes a sealed brain's sessions read stay on your machines too: the machine's copy
+keeps them, and `wong open` shows them. Sealing a brain deletes the reads its server kept.
+
 AIs that run in the cloud, such as claude.ai, can only reach a sealed brain through the
 server. `wong keys cloud-ai on` gives the server the key to open it for them, call by
 call, and each one still asks you before it connects. While it is on, the server can read
@@ -357,6 +374,7 @@ connected machine to open it signed in. You can:
 - browse the brain as a graph, coloured by project, kind or tag;
 - see what is outdated, and on **This week** what changed, what was fixed and what is
   left;
+- see which notes the sessions read most, and when each was last read;
 - let machines in, revoke the ones you lost or apps such as claude.ai, and connect
   GitHub and Linear;
 - see which machines hold the brain's key, and approve the ones that wait for it.
@@ -458,7 +476,8 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong move` | Take the brain, its history and its key to another server |
 | `wong open` | Open the dashboard in a browser, signed in |
 | `wong tasks` | List the tasks that webhooks left |
-| `wong hook` | What the agents call when a session starts, around a tool and when it ends |
+| `wong eval` | Measure whether the search finds the notes it should, for a file of cases |
+| `wong hook` | What the agents call when a session starts, with each message, around a tool and when it ends |
 | `wong mcp` | Serve the brain over MCP on stdio |
 | `wong obsidian export/import` | Move notes between the brain and an Obsidian vault |
 
@@ -473,6 +492,10 @@ Claude credentials or stores them.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says
 where. So does a note marked `visibility: local`.
+
+When a session ends, wong tells your server which notes it read: their paths, when, and
+how they reached the session. Never what you or the agent said, and not the notes kept on
+the machine. A sealed brain's reads never leave your machines.
 
 Notes about people and clients are personal data. Seal the brain, or keep the server
 private, or behind HTTPS with tokens.
