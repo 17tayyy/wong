@@ -190,3 +190,18 @@ func TestOneStatusPillPerNote(t *testing.T) {
 		t.Errorf("the note page does not gather its findings in one callout:\n%s", page)
 	}
 }
+
+func TestAFindingShowsTheNamesItQuotesAsCode(t *testing.T) {
+	store, b := signedIn(t)
+	findings := []check.Finding{{Note: "projects/acme/deploy-runbook.md", Severity: check.Review, Ref: "acme-api/a.go",
+		Message: "changed on 2026-10-20 in lines with `Deploy` and `<T>`, after the note was last updated on 2026-10-10"}}
+	if err := store.ReportFindings("laptop", "acme", findings); err != nil {
+		t.Fatal(err)
+	}
+	want := `in lines with <code class="chip">Deploy</code> and <code class="chip">&lt;T&gt;</code>, after`
+	for _, path := range []string{"/corrections", "/notes/projects/acme/deploy-runbook.md"} {
+		if _, page := b.get(path); !strings.Contains(page, want) {
+			t.Errorf("%s does not have %s:\n%s", path, want, page)
+		}
+	}
+}

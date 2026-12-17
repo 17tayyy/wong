@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -330,6 +331,9 @@ var assetVersion = func() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }()
 
+// quotedRE is a name a finding quotes between backquotes, such as what changed of the file it is about.
+var quotedRE = regexp.MustCompile("`([^`]+)`")
+
 var funcs = template.FuncMap{
 	"day": func(t time.Time) string {
 		if t.IsZero() {
@@ -350,6 +354,9 @@ var funcs = template.FuncMap{
 	},
 	"ago":  ago,
 	"code": remote.ShowCode,
+	"message": func(s string) template.HTML {
+		return template.HTML(quotedRE.ReplaceAllString(template.HTMLEscapeString(s), `<code class="chip">$1</code>`))
+	},
 	"days": func(t time.Time) int {
 		if t.IsZero() {
 			return 0

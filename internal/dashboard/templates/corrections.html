@@ -12,7 +12,7 @@
       <tr>
         <td class="name"><a href="{{notePath .Path}}">{{icon "file-text"}}<span>{{.Name}}</span></a> <span class="pill gray">{{.Folder}}</span></td>
         <td>{{template "pill" .}}</td>
-        <td class="msg">{{.Message}} <code class="chip">{{.Ref}}</code></td>
+        <td class="msg">{{message .Message}} <code class="chip">{{.Ref}}</code></td>
         <td class="muted">{{.Source}}</td>
       </tr>
       {{end}}
