@@ -82,7 +82,7 @@ const membership = `class Membership:
 
 def audit_log(): ...
 
-RATE = 5
+RATE = 5  # FastAPI and PostgreSQL read it
 `
 
 // changedMembership is a repository whose app/models.py renames renew and drops cancel after 2026-10-15.
@@ -109,10 +109,13 @@ func TestANoteIsToReviewWhenWhatItNamesOfItsSourceChanged(t *testing.T) {
 		"deleted":                {body: "`cancel` keeps the row.", want: "changed on 2026-10-20 in lines with `cancel`"},
 		"both":                   {body: "`renew` and `cancel` in `app/models.py`.", want: "changed on 2026-10-20 in lines with `renew` and `cancel`"},
 		"by-key":                 {body: "Once a year.", keys: "[yearly, renew]", want: "changed on 2026-10-20 in lines with `renew`"},
+		"with-arguments":         {body: "`renew(days=30)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"with-a-string":          {body: "`await m.renew(\"a b\", 1)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"declared":               {body: "`def cancel` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
 		"elsewhere":              {body: "`audit_log()` never fails."},
 		"elsewhere-by-key":       {body: "It never fails.", keys: "[RATE]"},
-		"elsewhere-no-quotes":    {body: "It calls audit_log before anything."},
 		"part-of-a-word":         {body: "`audit_log` and `new` and `can`."},
+		"code-in-prose":          {body: "It runs on FastAPI and calls audit_log.", want: "changed on 2026-10-20"},
 		"nothing":                {body: "Think twice before touching it.", want: "changed on 2026-10-20"},
 		"only-the-file":          {body: "See `app/models.py`.", want: "changed on 2026-10-20"},
 		"nothing-the-file-has":   {body: "`Invoice` is elsewhere.", want: "changed on 2026-10-20"},
@@ -214,12 +217,57 @@ func TestCheckKeepsWhatTheChangesTouchedUntilTheNextCommit(t *testing.T) {
 	}
 }
 
+func TestANoteIsToReviewWhenAValueItSaysChanged(t *testing.T) {
+	f := changedMembership(t)
+	write(t, filepath.Join(f.repo, "app/models.py"), strings.ReplaceAll(membership, "RATE = 5", "RATE = 7"))
+	run(t, f.repo, "add", ".")
+	commitAt(t, f.repo, "2026-10-25T12:00:00Z", "raise the rate")
+	for _, span := range []string{"RATE=5", "RATE = 5", "models.RATE"} {
+		n := &note.Note{Body: "`" + span + "`, as `audit_log` says.", Sources: []string{"file:acme-api/app/models.py"}, Verified: date("2026-10-15")}
+		got := Mark(OpenCache("").Changes(n, map[string]string{"acme-api": f.repo}, "", Since(n, time.Time{})))
+		if want := "to review: acme-api/app/models.py changed on 2026-10-25 in lines with `RATE`"; got != want {
+			t.Errorf("%s: mark = %q, want %q", span, got, want)
+		}
+	}
+}
+
+func TestNamesOfASpan(t *testing.T) {
+	for span, want := range map[string][]string{
+		"renew":                            {"renew"},
+		"Membership.renew":                 {"renew"},
+		"renew()":                          {"renew"},
+		"renew(days=30)":                   {"renew"},
+		`renew("x", force=True)`:           {"renew"},
+		"renew(a/b)":                       {"renew"},
+		"await m.renew(1)":                 {"renew"},
+		"useState<string>(\"\")":           {"useState"},
+		"Mark(c.Changes(n))":               {"Mark", "Changes"},
+		"func (c *Cache) Changes(n Note)":  {"Changes"},
+		"type Cache struct":                {"Cache"},
+		"*Cache":                           {"Cache"},
+		"Cache{}":                          {"Cache"},
+		"<ChatBox>":                        {"ChatBox"},
+		"RATE=5":                           {"RATE"},
+		"RATE = 5":                         {"RATE"},
+		"RATE: int = 5":                    {"RATE"},
+		"a == b":                           {"a == b"},
+		"verify-acme":                      {"verify-acme"},
+		"/tasks/{id}/answer":               {"/tasks/{id}/answer"},
+		"api.example.com":                  {"api.example.com"},
+		"app/models.py:12":                 {"app/models.py"},
+		"connection refused by the server": {"connection refused by the server"},
+	} {
+		if got := spanNames(span); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", span, got, want)
+		}
+	}
+}
+
 func TestNamesOfANote(t *testing.T) {
-	n := &note.Note{Description: "How `Cache.Changes` works", Keys: []string{"slow check", "--local", "Run"},
-		Body: "`changed.go:42` has `Mark(changes)`, `c.LastChange()` and `ok`. Run `git log --first-parent`, not `api.example.com` on `main`.\n" +
-			"factory.Spent adds sessionCost and head_sha, on GitHub. The rest is prose."}
-	want := []string{"Changes", "changed.go", "Mark", "LastChange", "git log --first-parent", "--first-parent", "api.example.com",
-		"slow check", "--local", "Run", "Spent", "sessionCost", "head_sha"}
+	n := &note.Note{Description: "How `Cache.Changes` works", Keys: []string{"slow OpenAPI check", "--local", "Run"},
+		Body: "`changed.go:42` has `Mark(changes)`, `nil` and `ok`. Run `git log --first-parent`, not on `main`.\n" +
+			"factory.Spent adds sessionCost and head_sha, on FastAPI. The rest is prose."}
+	want := []string{"Changes", "changed.go", "Mark", "ok", "git log --first-parent", "--first-parent", "main", "slow OpenAPI check", "--local", "Run"}
 	if got := namesOf(n); !slices.Equal(got, want) {
 		t.Errorf("names = %q\nwant    %q", got, want)
 	}

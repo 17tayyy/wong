@@ -12,18 +12,27 @@ import (
 	"github.com/17tayyy/wong/memory/note"
 )
 
+const symbol = `[A-Za-z_]\w*`
+
 var (
+	// headRE finds the symbol a span is about: Cache in *Cache{}, Changes in c.Changes, RATE in RATE: int = 5.
+	headRE = regexp.MustCompile(`^[*&<@\[\]]*(?:` + symbol + `(?:\.|::|#))*(` + symbol + `)(?:$|[({\[<>]|\s*(?::\s*[\w.\[\]]+\s*)?:?=(?:[^=]|$))`)
+	// calledRE and declaredRE find the symbols a span calls or declares, whatever their arguments.
+	calledRE   = regexp.MustCompile(`(` + symbol + `)(?:<[^()]*>|\[[^()]*\])?\(`)
+	declaredRE = regexp.MustCompile(`\b(?:class|const|def|enum|func|function|interface|let|type|var)\s+(` + symbol + `)`)
+	// wordRE finds the words of a command or a line of code that are symbols on their own: camelCase, snake_case and --flags.
+	wordRE       = regexp.MustCompile(`--[a-z][\w-]+|\b[A-Za-z]\w*(?:_\w+|[a-z0-9][A-Z]\w*)`)
 	lineAnchorRE = regexp.MustCompile(`(:\d+)+$`)
-	callRE       = regexp.MustCompile(`\([\w\s,.*&\[\]]*\)$`)
-	qualifiedRE  = regexp.MustCompile(`^[A-Za-z_]\w*((\.|::|#)[A-Za-z_]\w*)+$`)
-	hostNameRE   = regexp.MustCompile(`\.(com|org|net|io|dev|app)$`)
-	// symbolRE finds the words that are code wherever they are written: camelCase, snake_case, pkg.Name and --flags.
-	symbolRE = regexp.MustCompile(`--[a-z][\w-]+|\b[a-z]\w*\.[A-Z]\w*|\b[A-Za-z]\w*(_\w+|[a-z0-9][A-Z]\w*)`)
-	letterRE = regexp.MustCompile(`\pL`)
+	hostNameRE   = regexp.MustCompile(`^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|app)$`)
+	letterRE     = regexp.MustCompile(`\pL`)
 )
 
-// commonWords are the names that say nothing of a file, being in any or written like code without being it.
-var commonWords = []string{"true", "false", "nil", "null", "none", "undefined", "main", "master", "head", "github", "gitlab", "javascript", "typescript", "macos"}
+// notNames are the words of the languages themselves, which name nothing.
+var notNames = []string{"true", "false", "nil", "null", "none", "undefined", "if", "for", "while", "switch", "return", "func", "function", "catch"}
+
+// vagueNames are in any file: a change in their lines counts, but a file that has them is not one the note names
+// something of.
+var vagueNames = []string{"main", "master", "head"}
 
 // maxTouched is how many of the names a change touched are said.
 const maxTouched = 4
@@ -34,42 +43,55 @@ type touch struct {
 	Names  []string `json:"names,omitempty"`
 }
 
-// namesOf are what a note names: the identifiers and paths between backquotes in its text, its keys, and the words of
-// its text that can only be code, which many notes write without backquotes.
+// namesOf are what a note names: the identifiers and paths between backquotes in its text, and its keys.
 func namesOf(n *note.Note) []string {
-	text := n.Description + "\n" + n.Body
-	var spans []string
-	for _, m := range backtickRE.FindAllStringSubmatch(text, -1) {
-		spans = append(spans, m[1])
-	}
 	var out []string
-	for _, s := range slices.Concat(spans, n.Keys, symbolRE.FindAllString(text, -1)) {
-		for _, name := range spanNames(s) {
-			if len(name) > 2 && letterRE.MatchString(name) && !slices.Contains(commonWords, strings.ToLower(name)) && !slices.Contains(out, name) {
+	add := func(names []string) {
+		for _, name := range names {
+			if letterRE.MatchString(name) && !slices.Contains(notNames, strings.ToLower(name)) && !slices.Contains(out, name) {
 				out = append(out, name)
 			}
 		}
 	}
+	for _, m := range backtickRE.FindAllStringSubmatch(n.Description+"\n"+n.Body, -1) {
+		add(spanNames(m[1]))
+		if strings.ContainsAny(m[1], " \t") {
+			add(wordRE.FindAllString(m[1], -1))
+		}
+	}
+	for _, k := range n.Keys {
+		add(spanNames(k))
+	}
 	return out
 }
 
-// spanNames are the names in a backquoted span or a key, as the code has them: Cache.Changes() is Changes.
+// spanNames are the names in a backquoted span or a key, as the code has them, without their arguments or their value:
+// Changes of c.Changes(n), RATE of RATE = 5. A span that has none is a name as it is.
 func spanNames(span string) []string {
 	if f, ok := fileRef(span); ok {
 		return []string{f}
 	}
-	s := callRE.ReplaceAllString(lineAnchorRE.ReplaceAllString(strings.TrimSpace(span), ""), "")
-	if strings.ContainsAny(s, " \t") {
-		names := []string{s}
-		for _, symbol := range symbolRE.FindAllString(s, -1) {
-			names = append(names, spanNames(symbol)...)
+	s := strings.TrimSpace(lineAnchorRE.ReplaceAllString(strings.TrimSpace(span), ""))
+	if hostNameRE.MatchString(s) {
+		return []string{s}
+	}
+	var out []string
+	for _, re := range []*regexp.Regexp{headRE, calledRE, declaredRE} {
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			if !slices.Contains(out, m[1]) {
+				out = append(out, m[1])
+			}
 		}
-		return names
 	}
-	if qualifiedRE.MatchString(s) && !hostNameRE.MatchString(s) {
-		return []string{s[strings.LastIndexAny(s, ".:#")+1:]}
+	if len(out) == 0 {
+		return []string{s}
 	}
-	return []string{s}
+	return out
+}
+
+// vague says whether name is too short or too common to tell that a note names something of a file that has it.
+func vague(name string) bool {
+	return len(name) < 3 || slices.Contains(vagueNames, strings.ToLower(name))
 }
 
 // mentions says whether text has name as a whole word.
@@ -131,7 +153,7 @@ func judge(dir, head, rel string, names []string, lines string) touch {
 			t.Names = append(t.Names, n)
 		}
 	}
-	t.Review = len(t.Names) > 0 || !hasAny(dir, head, rel, names)
+	t.Review = len(t.Names) > 0 || !hasAny(dir, head, rel, slices.DeleteFunc(names, vague))
 	return t
 }
 
