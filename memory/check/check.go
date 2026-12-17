@@ -72,7 +72,7 @@ type loaded struct {
 	// sources are the files the note declares in its sources, as file:<repo>/<path> cites them.
 	sources []string
 	// names are what the note names, to look for in what changed of its sources.
-	names []string
+	names names
 }
 
 type checker struct {
@@ -449,7 +449,7 @@ func (c *checker) file(path string, own []*repo, asOf time.Time) (Severity, stri
 // changed is when a file a note cites in its sources, of one of its project's repositories, last changed in git, when
 // that was after asOf and touched what the note names of it, and what it touched; the deletion of one is not, the file
 // check says it.
-func (c *checker) changed(path string, own []*repo, names []string, asOf time.Time) (time.Time, []string, bool) {
+func (c *checker) changed(path string, own []*repo, named names, asOf time.Time) (time.Time, []string, bool) {
 	for _, r := range own {
 		rel, ok := strings.CutPrefix(path, filepath.Base(r.dir)+"/")
 		if !ok || !r.has(path) {
@@ -459,7 +459,7 @@ func (c *checker) changed(path string, own []*repo, names []string, asOf time.Ti
 		if !when.After(asOf) {
 			return when, nil, false
 		}
-		t := c.cache.touched(r.dir, c.ref, rel, names, asOf)
+		t := c.cache.touched(r.dir, c.ref, rel, named, asOf)
 		return when, t.Names, t.Review
 	}
 	return time.Time{}, nil, false

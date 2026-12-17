@@ -206,7 +206,7 @@ func (c *Cache) Changes(n *note.Note, dirs map[string]string, ref string, since 
 	if since.IsZero() {
 		return nil
 	}
-	names := namesOf(n)
+	named := namesOf(n)
 	var out []Change
 	for _, s := range n.Sources {
 		path, ok := strings.CutPrefix(s, "file:")
@@ -234,7 +234,7 @@ func (c *Cache) Changes(n *note.Note, dirs map[string]string, ref string, since 
 		}
 		change := Change{File: strings.TrimSuffix(path, "/"), When: when, Gone: c.gone(dir, ref, rel)}
 		if !change.Gone {
-			t := c.touched(dir, ref, rel, names, since)
+			t := c.touched(dir, ref, rel, named, since)
 			if !t.Review {
 				continue
 			}

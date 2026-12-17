@@ -81,12 +81,15 @@ const membership = `class Membership:
     def cancel(self): ...
     def freeze_until(self): ...
 
-def audit_log(): ...
+class Plan: ...
+
+def audit_log(ctx, name): ...
 
 RATE = 5  # FastAPI and PostgreSQL read it
 `
 
-// changedMembership is a repository whose app/models.py renames renew and freeze_until and drops cancel after 2026-10-15.
+// changedMembership is a repository whose app/models.py renames renew, freeze_until and Plan and drops
+// cancel after 2026-10-15.
 func changedMembership(t *testing.T) fixture {
 	t.Helper()
 	f := newFixture(t)
@@ -94,7 +97,7 @@ func changedMembership(t *testing.T) fixture {
 	write(t, path, membership)
 	run(t, f.repo, "add", ".")
 	commitAt(t, f.repo, membershipAt, "memberships")
-	write(t, path, strings.NewReplacer("renew", "extend", "    def cancel(self): ...\n", "", "freeze_until", "pause_until").Replace(membership))
+	write(t, path, strings.NewReplacer("renew", "extend", "    def cancel(self): ...\n", "", "freeze_until", "pause_until", "Plan", "Tier").Replace(membership))
 	run(t, f.repo, "add", ".")
 	commitAt(t, f.repo, "2026-10-20T12:00:00Z", "extend, and no cancel")
 	return f
@@ -106,27 +109,35 @@ func TestANoteIsToReviewWhenWhatItNamesOfItsSourceChanged(t *testing.T) {
 		body, keys string
 		want       string
 	}{
-		"renamed":                {body: "Call `Membership.renew()` once a year.", want: "changed on 2026-10-20 in lines with `renew`"},
-		"deleted":                {body: "`cancel` keeps the row.", want: "changed on 2026-10-20 in lines with `cancel`"},
-		"both":                   {body: "`renew` and `cancel` in `app/models.py`.", want: "changed on 2026-10-20 in lines with `renew` and `cancel`"},
-		"by-key":                 {body: "Once a year.", keys: "[yearly, renew]", want: "changed on 2026-10-20 in lines with `renew`"},
-		"with-arguments":         {body: "`renew(days=30)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
-		"with-a-string":          {body: "`await m.renew(\"a b\", 1)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
-		"as-an-argument":         {body: "`Depends(freeze_until)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
-		"a-plain-argument":       {body: "`partial(m.cancel, 1)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
-		"after-its-file":         {body: "`app/models.py:cancel` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
-		"after-its-file-twice":   {body: "`app/models.py::Membership::renew` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
-		"after-its-file-a-hash":  {body: "`models.py#freeze_until` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
-		"in-a-command":           {body: "`grep freeze_until app/models.py` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
-		"declared":               {body: "`def cancel` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
-		"elsewhere":              {body: "`audit_log()` never fails."},
-		"elsewhere-by-key":       {body: "It never fails.", keys: "[RATE]"},
-		"part-of-a-word":         {body: "`audit_log` and `new` and `can`."},
-		"code-in-prose":          {body: "It runs on FastAPI and calls audit_log.", want: "changed on 2026-10-20"},
-		"nothing":                {body: "Think twice before touching it.", want: "changed on 2026-10-20"},
-		"only-the-file":          {body: "See `app/models.py`.", want: "changed on 2026-10-20"},
-		"nothing-the-file-has":   {body: "`Invoice` is elsewhere.", want: "changed on 2026-10-20"},
-		"nothing-but-any-file's": {body: "It is on `main`, `true`.", want: "changed on 2026-10-20"},
+		"renamed":                 {body: "Call `Membership.renew()` once a year.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"deleted":                 {body: "`cancel` keeps the row.", want: "changed on 2026-10-20 in lines with `cancel`"},
+		"both":                    {body: "`renew` and `cancel` in `app/models.py`.", want: "changed on 2026-10-20 in lines with `renew` and `cancel`"},
+		"by-key":                  {body: "Once a year.", keys: "[yearly, renew]", want: "changed on 2026-10-20 in lines with `renew`"},
+		"with-arguments":          {body: "`renew(days=30)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"with-a-string":           {body: "`await m.renew(\"a b\", 1)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"as-an-argument":          {body: "`Depends(freeze_until)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
+		"a-plain-argument":        {body: "`partial(m.cancel, 1)` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
+		"after-its-file":          {body: "`app/models.py:cancel` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
+		"after-its-file-twice":    {body: "`app/models.py::Membership::renew` after `audit_log`.", want: "changed on 2026-10-20 in lines with `renew`"},
+		"after-its-file-a-hash":   {body: "`models.py#freeze_until` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
+		"in-a-command":            {body: "`grep freeze_until app/models.py` after `audit_log`.", want: "changed on 2026-10-20 in lines with `freeze_until`"},
+		"imported":                {body: "`from app.models import Plan` before `audit_log`.", want: "changed on 2026-10-20 in lines with `Plan`"},
+		"imported-with-others":    {body: "`from app.models import Membership, Plan` before `audit_log`.", want: "changed on 2026-10-20 in lines with `Plan`"},
+		"a-type-between-brackets": {body: "`dict[str, Plan]` in `audit_log`.", want: "changed on 2026-10-20 in lines with `Plan`"},
+		"a-type-of-an-argument":   {body: "`audit_log(ctx, p: Plan)` never fails.", want: "changed on 2026-10-20 in lines with `Plan`"},
+		"a-type-in-words":         {body: "`raise Plan` in `audit_log`.", want: "changed on 2026-10-20 in lines with `Plan`"},
+		"only-its-arguments":      {body: "`Save(ctx, name)` is elsewhere.", want: "changed on 2026-10-20"},
+		"only-their-types":        {body: "`Save(ctx context.Context, m Membership)` and `dict[str, Membership]` are elsewhere.", want: "changed on 2026-10-20"},
+		"declared":                {body: "`def cancel` after `audit_log`.", want: "changed on 2026-10-20 in lines with `cancel`"},
+		"by-key-an-argument":      {body: "`audit_log` first.", keys: "['Depends(freeze_until, 1)']", want: "changed on 2026-10-20 in lines with `freeze_until`"},
+		"elsewhere":               {body: "`audit_log()` never fails."},
+		"elsewhere-by-key":        {body: "It never fails.", keys: "[RATE]"},
+		"part-of-a-word":          {body: "`audit_log` and `new` and `can`."},
+		"code-in-prose":           {body: "It runs on FastAPI and calls audit_log.", want: "changed on 2026-10-20"},
+		"nothing":                 {body: "Think twice before touching it.", want: "changed on 2026-10-20"},
+		"only-the-file":           {body: "See `app/models.py`.", want: "changed on 2026-10-20"},
+		"nothing-the-file-has":    {body: "`Invoice` is elsewhere.", want: "changed on 2026-10-20"},
+		"nothing-but-any-file's":  {body: "It is on `main`, `true`.", want: "changed on 2026-10-20"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			keys := ""
@@ -257,59 +268,67 @@ func TestANoteIsToReviewWhenAFlagItNamesChanged(t *testing.T) {
 }
 
 func TestNamesOfASpan(t *testing.T) {
-	for span, want := range map[string][]string{
-		"renew":                            {"renew"},
-		"Membership.renew":                 {"renew", "Membership"},
-		"renew()":                          {"renew"},
-		"renew(days=30)":                   {"renew", "days"},
-		`renew("x", force=True)`:           {"renew", "force", "True"},
-		"Depends(get_session)":             {"Depends", "get_session"},
-		"Depends(db.session)":              {"Depends", "session"},
-		"await m.renew(1)":                 {"renew"},
-		"useState<string>(\"\")":           {"useState"},
-		"Mark(c.Changes(n))":               {"Mark", "Changes"},
-		"func (c *Cache) Changes(n Note)":  {"Changes", "Cache", "Note"},
-		"type Cache struct":                {"Cache"},
-		"*Cache":                           {"Cache"},
-		"Cache{}":                          {"Cache"},
-		"<ChatBox>":                        {"ChatBox"},
-		"RATE=5":                           {"RATE"},
-		"RATE = 5":                         {"RATE"},
-		"RATE: int = 5":                    {"RATE"},
-		"--timeout=30":                     {"--timeout"},
-		"a == b":                           {"a == b"},
-		"verify-acme":                      {"verify-acme"},
-		"/tasks/{id}/answer":               {"/tasks/{id}/answer"},
-		"api.example.com":                  {"api.example.com"},
-		"app/models.py":                    {"app/models.py"},
-		"app/models.py:12":                 {"app/models.py"},
-		"app/models.py:12-20":              {"app/models.py"},
-		"app/models.py:renew()":            {"app/models.py", "renew"},
-		"app/models.py::Membership::renew": {"app/models.py", "renew", "Membership"},
-		"app/models.py#renew":              {"app/models.py", "renew"},
-		"acme.yaml: brain.max_notes":       {"acme.yaml", "max_notes"},
-		"pytest app/models.py -k renew_it": {"app/models.py", "renew_it"},
-		"connection refused by the server": {"connection refused by the server"},
+	for span, want := range map[string]struct{ subjects, others string }{
+		"renew":                             {"renew", ""},
+		"Membership.renew":                  {"renew", "Membership"},
+		"renew()":                           {"renew", ""},
+		"renew(days=30)":                    {"renew", "days"},
+		`renew("a day", force=True)`:        {"renew", "force"},
+		`os.getenv("ACME_TOKEN")`:           {"getenv", "ACME_TOKEN"},
+		"Depends(get_session)":              {"Depends", "get_session"},
+		"Depends(db.session)":               {"Depends", "session"},
+		"await m.renew(1)":                  {"renew", ""},
+		"useState<string>(\"\")":            {"useState", ""},
+		"Mark(c.Changes(n))":                {"Mark", "Changes"},
+		"func (c *Cache) Changes(n Note)":   {"Changes", "Cache Note"},
+		"Save(ctx context.Context, n Name)": {"Save", "ctx context Context Name"},
+		"type Cache struct":                 {"Cache", ""},
+		"*Cache":                            {"Cache", ""},
+		"[]Change":                          {"Change", ""},
+		"Cache{Path: path}":                 {"Cache", "Path path"},
+		"<ChatBox>":                         {"ChatBox", ""},
+		"dict[str, Membership]":             {"dict", "Membership"},
+		"from app.models import Membership": {"Membership", ""},
+		"RATE=5":                            {"RATE", ""},
+		"RATE = 5":                          {"RATE", ""},
+		"RATE: int = 5":                     {"RATE", ""},
+		"--timeout=30":                      {"--timeout", ""},
+		"a == b":                            {"a == b", ""},
+		"verify-acme":                       {"verify-acme", ""},
+		"/tasks/{id}/answer":                {"/tasks/{id}/answer", "tasks answer"},
+		"api.example.com":                   {"api.example.com", ""},
+		"app/models.py":                     {"app/models.py", ""},
+		"app/models.py:12-20":               {"app/models.py", ""},
+		"app/models.py:renew(days)":         {"app/models.py renew", "days"},
+		"app/models.py::Membership::renew":  {"app/models.py renew", "Membership"},
+		"app/models.py#renew":               {"app/models.py renew", ""},
+		"acme.yaml: brain.max_notes":        {"acme.yaml max_notes", ""},
+		"pytest app/models.py -k renew_it":  {"app/models.py renew_it", ""},
+		"connection refused by the server":  {"connection refused by the server", ""},
 	} {
-		got := spanNames(span, true)
-		slices.Sort(got)
-		slices.Sort(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s: %q, want %q", span, got, want)
+		got := namesOf(&note.Note{Body: "`" + span + "`"})
+		if s := strings.Join(got.subjects, " "); s != want.subjects {
+			t.Errorf("%s is about %q, want %q", span, s, want.subjects)
 		}
-	}
-	if got := spanNames("slow OpenAPI check, again", false); !slices.Equal(got, []string{"slow OpenAPI check, again"}) {
-		t.Errorf("a key of several words: %q", got)
+		others := strings.Fields(want.others)
+		slices.Sort(others)
+		slices.Sort(got.others)
+		if !slices.Equal(got.others, others) {
+			t.Errorf("%s has %q too, want %q", span, got.others, others)
+		}
 	}
 }
 
 func TestNamesOfANote(t *testing.T) {
-	n := &note.Note{Description: "How `Cache.Changes` works", Keys: []string{"slow OpenAPI check", "--local", "Run"},
+	n := &note.Note{Description: "How `Cache.Changes` works", Keys: []string{"slow OpenAPI check, again", "--local", "Run(opts)"},
 		Body: "`changed.go:42` has `Mark(changes)`, `nil` and `ok`. Run `git log --first-parent`, not on `main`.\n" +
 			"factory.Spent adds sessionCost and head_sha, on FastAPI. The rest is prose."}
-	want := []string{"Changes", "Cache", "changed.go", "Mark", "changes", "ok", "--first-parent", "main", "slow OpenAPI check", "--local", "Run"}
-	if got := namesOf(n); !slices.Equal(got, want) {
-		t.Errorf("names = %q\nwant    %q", got, want)
+	got := namesOf(n)
+	if want := []string{"Changes", "changed.go", "Mark", "ok", "--first-parent", "main", "slow OpenAPI check, again", "--local", "Run"}; !slices.Equal(got.subjects, want) {
+		t.Errorf("subjects = %q\nwant       %q", got.subjects, want)
+	}
+	if want := []string{"Cache", "changes", "opts"}; !slices.Equal(got.others, want) {
+		t.Errorf("others = %q, want %q", got.others, want)
 	}
 }
 
