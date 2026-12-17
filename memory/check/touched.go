@@ -17,11 +17,14 @@ const symbol = `[A-Za-z_]\w*`
 var (
 	// headRE finds the symbol a span is about: Cache in *Cache{}, Changes in c.Changes, RATE in RATE: int = 5.
 	headRE = regexp.MustCompile(`^[*&<@\[\]]*(?:` + symbol + `(?:\.|::|#))*(` + symbol + `)(?:$|[({\[<>]|\s*(?::\s*[\w.\[\]]+\s*)?:?=(?:[^=]|$))`)
-	// calledRE and declaredRE find the symbols a span calls or declares, whatever their arguments.
+	// calledRE, argumentRE and declaredRE find the symbols a span calls, gives to what it calls, and declares.
 	calledRE   = regexp.MustCompile(`(` + symbol + `)(?:<[^()]*>|\[[^()]*\])?\(`)
+	argumentRE = regexp.MustCompile(`[(,]\s*[*&]*(?:` + symbol + `\.)*(` + symbol + `\w\w)`)
 	declaredRE = regexp.MustCompile(`\b(?:class|const|def|enum|func|function|interface|let|type|var)\s+(` + symbol + `)`)
-	// wordRE finds the words of a command or a line of code that are symbols on their own: camelCase, snake_case and --flags.
-	wordRE       = regexp.MustCompile(`--[a-z][\w-]+|\b[A-Za-z]\w*(?:_\w+|[a-z0-9][A-Z]\w*)`)
+	// wordRE finds the words that are symbols wherever a span has them: camelCase, snake_case and --flags. typeRE finds
+	// the types in a call or a span of one word, such as Cache in Cache.Changes.
+	wordRE       = regexp.MustCompile(`(--[a-z][\w-]+|\b[A-Za-z]\w*(?:_\w+|[a-z0-9][A-Z]\w*))`)
+	typeRE       = regexp.MustCompile(`\b([A-Z]\w*[a-z]\w*)`)
 	lineAnchorRE = regexp.MustCompile(`(:\d+)+$`)
 	hostNameRE   = regexp.MustCompile(`^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|app)$`)
 	letterRE     = regexp.MustCompile(`\pL`)
@@ -54,39 +57,77 @@ func namesOf(n *note.Note) []string {
 		}
 	}
 	for _, m := range backtickRE.FindAllStringSubmatch(n.Description+"\n"+n.Body, -1) {
-		add(spanNames(m[1]))
-		if strings.ContainsAny(m[1], " \t") {
-			add(wordRE.FindAllString(m[1], -1))
-		}
+		add(spanNames(m[1], true))
 	}
 	for _, k := range n.Keys {
-		add(spanNames(k))
+		add(spanNames(k, false))
 	}
 	return out
 }
 
-// spanNames are the names in a backquoted span or a key, as the code has them, without their arguments or their value:
-// Changes of c.Changes(n), RATE of RATE = 5. A span that has none is a name as it is.
-func spanNames(span string) []string {
-	if f, ok := fileRef(span); ok {
-		return []string{f}
+// spanNames are the names in a span, as the code has them: Changes and Cache of Cache.Changes(), RATE of RATE = 5. A
+// span that has none is a name as it is. A span of several words that is not code, as a key may be, is not looked into
+// for words that look like a symbol.
+func spanNames(span string, code bool) []string {
+	s := strings.TrimSpace(span)
+	if names := fileNames(s, code); len(names) > 0 {
+		return names
 	}
-	s := strings.TrimSpace(lineAnchorRE.ReplaceAllString(strings.TrimSpace(span), ""))
+	s = lineAnchorRE.ReplaceAllString(s, "")
 	if hostNameRE.MatchString(s) {
 		return []string{s}
 	}
 	var out []string
-	for _, re := range []*regexp.Regexp{headRE, calledRE, declaredRE} {
-		for _, m := range re.FindAllStringSubmatch(s, -1) {
-			if !slices.Contains(out, m[1]) {
-				out = append(out, m[1])
+	add := func(name string) {
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	words, call := strings.Fields(s), strings.Contains(s, "(")
+	finders := []*regexp.Regexp{headRE, declaredRE}
+	if call {
+		finders = append(finders, calledRE, argumentRE)
+	}
+	if code || len(words) == 1 {
+		finders = append(finders, wordRE)
+		for _, w := range words {
+			for _, name := range fileNames(w, code) {
+				add(name)
 			}
+		}
+	}
+	if code && call || len(words) == 1 {
+		finders = append(finders, typeRE)
+	}
+	for _, re := range finders {
+		for _, m := range re.FindAllStringSubmatch(s, -1) {
+			add(m[1])
 		}
 	}
 	if len(out) == 0 {
 		return []string{s}
 	}
 	return out
+}
+
+// fileNames are the path of a span that starts with a file, and the names of what it cites in it: app/models.py and
+// cancel of app/models.py:cancel; none when the span is something else.
+func fileNames(s string, code bool) []string {
+	if i := strings.IndexAny(s, ":#"); i > 0 {
+		f, ok := fileRef(s[:i])
+		if !ok {
+			return nil
+		}
+		in := strings.Trim(s[i:], ":# ")
+		if in == "" || in[0] >= '0' && in[0] <= '9' {
+			return []string{f}
+		}
+		return append([]string{f}, spanNames(in, code)...)
+	}
+	if f, ok := fileRef(s); ok {
+		return []string{f}
+	}
+	return nil
 }
 
 // vague says whether name is too short or too common to tell that a note names something of a file that has it.

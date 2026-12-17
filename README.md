@@ -295,7 +295,7 @@ Billing moves to Stripe. Webhooks first, see [[billing-webhooks]].
 | `scope` | `global`, which lives in `me/`, or `project:<id>`. |
 | `tags` | A few tags. wong refuses a new spelling of a tag already in use. |
 | `sources` | What the claims rely on: `linear:<ID>`, `file:<repo>/<path>`, `commit:<repo>@<sha>`, `note:<name>` or a URL. |
-| `verified` | When the note was last checked against them, set by `wong note verify`. A cited issue that closes, or a cited file that is deleted or changes in lines that mention what the note names, after this date sends the note back to review. A change inside a function the note names, in lines that do not repeat its name, does not. |
+| `verified` | When the note was last checked against them, set by `wong note verify`. A cited issue that closes, or a cited file that is deleted or changes in what the note names, after this date sends the note back to review. |
 | `pending` | `release` or `main` when the note leaves work for the next `v*` tag or push to the main branch. Whoever deploys, the user is reminded. |
 | `visibility` | `local` to keep the note on this machine. It never goes to the server. |
 | `applies_to` | Globs from a repo's root, such as `app/billing/**` or `*.sql`, for a note that holds for every file there. |
@@ -303,6 +303,12 @@ Billing moves to Stripe. Webhooks first, see [[billing-webhooks]].
 
 Notes point to their sources instead of copying their state. Write "tracked in ENG-15",
 not "ENG-15 is in progress".
+
+A cited file that changes sends a note back to review when the lines added or removed
+mention what the note names: what it has between backquotes, its `keys` or the file's own
+name. A change inside a function, in lines that do not repeat its name, does not. A note
+that names nothing the file has goes back with any change of the file, so put the names of
+the code between backquotes.
 
 A note that is no longer needed goes to the archive with `wong note archive`: out of the
 index, the checks and search, until `wong note unarchive` brings it back. `wong tidy`
