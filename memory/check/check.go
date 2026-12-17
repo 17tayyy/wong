@@ -49,7 +49,7 @@ type Options struct {
 	// Confused are the notes a task said lately confused it, by path in the brain, with why; nil reads
 	// them from what this computer last had from the server, in the brain's own state.
 	Confused map[string]string
-	// Cache, when set, keeps when each cited file last changed in git, from one check to the next.
+	// Cache keeps what git says of the cited files from one check to the next; nil keeps it in the brain's own state.
 	Cache *Cache
 }
 
@@ -71,6 +71,8 @@ type loaded struct {
 	refs     refs
 	// sources are the files the note declares in its sources, as file:<repo>/<path> cites them.
 	sources []string
+	// names are what the note names, to look for in what changed of its sources.
+	names []string
 }
 
 type checker struct {
@@ -95,7 +97,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	c.home, _ = os.UserHomeDir()
 	c.brain, c.cache, c.ref = opts.Brain, opts.Cache, opts.Ref
 	if c.cache == nil {
-		c.cache = OpenCache("")
+		c.cache = BrainCache(opts.Brain)
 	}
 	defer c.cache.Save()
 	notes, err := c.load(opts.Brain, opts.Project, opts.Note)
@@ -264,6 +266,7 @@ func newLoaded(rel string, n *note.Note, written time.Time) loaded {
 	}
 	return loaded{
 		sources:  sources,
+		names:    namesOf(n),
 		rel:      rel,
 		dir:      filepath.Dir(rel),
 		tags:     n.Tags,
@@ -356,8 +359,8 @@ func (c *checker) check(l loaded) []Finding {
 			}
 		}
 		for _, f := range l.sources {
-			if when, ok := c.changed(f, own, l.asOf); ok {
-				add(Review, f, l.changedMessage(when))
+			if when, names, ok := c.changed(f, own, l.names, l.asOf); ok {
+				add(Review, f, l.changedMessage(when, names))
 			}
 		}
 		for _, sha := range l.refs.commits {
@@ -444,25 +447,31 @@ func (c *checker) file(path string, own []*repo, asOf time.Time) (Severity, stri
 }
 
 // changed is when a file a note cites in its sources, of one of its project's repositories, last changed in git, when
-// that was after asOf; the deletion of one is not, the file check says it.
-func (c *checker) changed(path string, own []*repo, asOf time.Time) (time.Time, bool) {
+// that was after asOf and touched what the note names of it, and what it touched; the deletion of one is not, the file
+// check says it.
+func (c *checker) changed(path string, own []*repo, names []string, asOf time.Time) (time.Time, []string, bool) {
 	for _, r := range own {
 		rel, ok := strings.CutPrefix(path, filepath.Base(r.dir)+"/")
 		if !ok || !r.has(path) {
 			continue
 		}
 		when := c.cache.LastChange(r.dir, c.ref, rel)
-		return when, when.After(asOf)
+		if !when.After(asOf) {
+			return when, nil, false
+		}
+		t := c.cache.touched(r.dir, c.ref, rel, names, asOf)
+		return when, t.Names, t.Review
 	}
-	return time.Time{}, false
+	return time.Time{}, nil, false
 }
 
-// changedMessage says a file the note cites changed on when, after the note was last verified or written.
-func (l loaded) changedMessage(when time.Time) string {
+// changedMessage says a file the note cites changed on when, after the note was last verified or written, and in which
+// of its names.
+func (l loaded) changedMessage(when time.Time, names []string) string {
 	if !l.verified.IsZero() {
-		return fmt.Sprintf("%s%s, after the note was last verified on %s", changedLead, day(when), day(l.verified.AddDate(0, 0, -1)))
+		return fmt.Sprintf("%s%s%s, after the note was last verified on %s", changedLead, day(when), where(names), day(l.verified.AddDate(0, 0, -1)))
 	}
-	return fmt.Sprintf("%s%s, after the note was last updated on %s", changedLead, day(when), day(l.asOf))
+	return fmt.Sprintf("%s%s%s, after the note was last updated on %s", changedLead, day(when), where(names), day(l.asOf))
 }
 
 func (c *checker) unpushed(sha string, own []*repo) bool {

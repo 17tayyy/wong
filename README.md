@@ -295,7 +295,7 @@ Billing moves to Stripe. Webhooks first, see [[billing-webhooks]].
 | `scope` | `global`, which lives in `me/`, or `project:<id>`. |
 | `tags` | A few tags. wong refuses a new spelling of a tag already in use. |
 | `sources` | What the claims rely on: `linear:<ID>`, `file:<repo>/<path>`, `commit:<repo>@<sha>`, `note:<name>` or a URL. |
-| `verified` | When the note was last checked against them, set by `wong note verify`. A cited issue that closes, or a cited file that is deleted, after this date sends the note back to review. |
+| `verified` | When the note was last checked against them, set by `wong note verify`. A cited issue that closes, or a cited file that is deleted or changes in what the note names of it, after this date sends the note back to review. |
 | `pending` | `release` or `main` when the note leaves work for the next `v*` tag or push to the main branch. Whoever deploys, the user is reminded. |
 | `visibility` | `local` to keep the note on this machine. It never goes to the server. |
 | `applies_to` | Globs from a repo's root, such as `app/billing/**` or `*.sql`, for a note that holds for every file there. |

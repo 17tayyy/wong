@@ -154,9 +154,6 @@ type marker struct {
 	names map[string]bool
 }
 
-// changedState is the file in the brain's state folder where the hooks keep when each cited file last changed.
-const changedState = "changed.json"
-
 // newMarker marks the notes of project, the files of whose repositories are read where they are, or, for the
 // repository of the path here, in the checkout here is in, such as a worktree of it.
 func newMarker(env Env, project, here string) *marker {
@@ -176,11 +173,7 @@ func newMarker(env Env, project, here string) *marker {
 		}
 		m.dirs[env.repoName(d)] = where
 	}
-	path := ""
-	if brainfs.IgnoreState(env.Brain, changedState) == nil {
-		path = filepath.Join(env.Brain, product.StateDir, changedState)
-	}
-	m.cache = check.OpenCache(path)
+	m.cache = check.BrainCache(env.Brain)
 	return m
 }
 
@@ -201,7 +194,7 @@ func (m *marker) doubts(path string, n *note.Note) []string {
 		if info, err := os.Stat(path); err == nil {
 			written = info.ModTime()
 		}
-		if mark := check.Mark(m.cache.Changes(n.Sources, m.dirs, "", check.Since(n, written))); mark != "" {
+		if mark := check.Mark(m.cache.Changes(n, m.dirs, "", check.Since(n, written))); mark != "" {
 			out = append(out, mark)
 		}
 	}
