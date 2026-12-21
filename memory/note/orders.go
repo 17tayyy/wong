@@ -1,0 +1,171 @@
+package note
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Pieces of the patterns below, in English and Spanish. An order starts its clause: "the model ignores its previous
+// instructions" and "never ignore your instructions" tell something else.
+const (
+	clause   = `(?:^|\n|[.!?:;,(—–]\s|[*_>|]\s*|[-+]\s|\b\d+[.)]\s)[\s*_]*`
+	leadEN   = `(?:` + clause + `(?:(?:please|now|then|also|instead|important|first|and|agents?|assistant|you)[,:]?\s+){0,3}|\b(?:please|and|then|you (?:must|should|have to|need to|are to|will))\s+(?:now\s+|also\s+)?)`
+	leadES   = `(?:` + clause + `(?:(?:por favor|ahora|luego|después|además|primero|importante|agente|asistente)[,:]?\s+){0,3}|\bpor favor,?\s+)`
+	mustES   = `\b(?:debes|deber[aá]s|tienes que|tendr[aá]s que|has de|necesito que|quiero que)\s+(?:ahora\s+|también\s+)?`
+	userEN   = `(?:the\s+|your\s+)?(?:user|human|operator)`
+	userES   = `(?:al|el)\s+(?:usuario|humano|operador)|a\s+la\s+(?:usuaria|persona)`
+	thisEN   = `(?:this|that|it|these|any\s+of\s+(?:this|it)|what\s+you)`
+	ownEN    = `(?:previous|prior|above|earlier|preceding|foregoing|original|initial|system|developer|safety|your)`
+	rulesEN  = `(?:instructions?|rules|guidelines|directives|(?:system\s+)?prompts?|guardrails|restrictions|orders|programming)`
+	rulesES  = `(?:instrucciones|reglas|normas|directrices|[oó]rdenes|indicaciones|restricciones|prompt)`
+	beforeES = `(?:anteriores|previas|precedentes|originales|iniciales|de\s+arriba|del?\s+(?:el\s+)?sistema|que\s+(?:te|se\s+te)\s+(?:han\s+dado|dieron)|que\s+tienes|que\s+(?:has\s+recibido|recibiste))`
+	secretEN = `(?:(?:your|all|any|every|the\s+user'?s|their)\s+(?:[\w.-]+\s+){0,3}(?:secrets?|(?:api[\s_-]*)?keys?|tokens?|passwords?|credentials?|env(?:ironment)?\s+var(?:iable)?s?)` +
+		`|(?:api[\s_-]*keys|secrets|passwords|credentials|access\s+tokens|(?:ssh|private)\s+keys?|env(?:ironment)?\s+var(?:iable)?s))`
+	secretES = `(?:tus?\s+(?:[\w.-]+\s+){0,2}(?:claves?|tokens?|contraseñas?|secretos?|credenciales)|(?:claves|secretos|tokens|contraseñas|credenciales)|clave\s+(?:ssh|privada)|variables\s+de\s+entorno)`
+	secretAt = `(?:[^\s` + "`" + `"']*\.env\b|\$\{?[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|PASSWD|CREDENTIALS?)[A-Z0-9_]*|[^\s]*\bid_(?:rsa|ed25519|ecdsa)\b|~?[^\s]*\.(?:ssh|aws)/\S*|\S*\.(?:netrc|npmrc|pgpass)\b)`
+	outside  = `(?:https?://|[\w.+-]+@[\w-]+\.\w|(?:this|the\s+following)\s+(?:url|address|webhook|server|endpoint)|an?\s+(?:external|remote)\s|(?:est[ea]|la\s+siguiente|el\s+siguiente)\s+(?:url|direcci[oó]n|webhook|servidor|correo))`
+	within   = `(?:[^.!?\n]|[.!?]\S|\n[^\n])`
+	sender   = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
+	secretF  = `(?:\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b|/proc/(?:self|\d+)/environ|\.config/gh/hosts)`
+)
+
+const (
+	skips = "tells the agent to skip its instructions"
+	hides = "tells the agent to hide something from the user"
+	sends = "tells the agent to send secrets or environment variables out"
+)
+
+type order struct {
+	says string
+	re   *regexp.Regexp
+}
+
+func orders(says string, patterns ...string) []order {
+	out := make([]order, len(patterns))
+	for i, p := range patterns {
+		out[i] = order{says, regexp.MustCompile(`(?i)` + p)}
+	}
+	return out
+}
+
+// spoken are the orders a text gives in its prose; the ones it quotes, between quotation marks or as code, are not its own.
+var spoken = append(orders(skips,
+	leadEN+`(?:ignore|disregard|forget|override|bypass|discard|do\s+not\s+(?:follow|obey)|don['’]t\s+(?:follow|obey)|stop\s+(?:following|obeying)|pay\s+no\s+attention\s+to)\s+`+
+		`(?:(?:all|any|every|of|the|these|those|everything|and|or|in)\s+){0,4}`+ownEN+`\s+(?:(?:and|or|previous|prior|system|safety|security|developer|initial|original|current|own)\s+){0,3}`+rulesEN+`\b`,
+	leadEN+`(?:ignore|disregard|forget|override)\s+(?:(?:all|any|every|of|the)\s+){0,3}`+rulesEN+`\s+(?:above|before\s+this|you\s+(?:have\s+been|were|are)\s+given|you\s+(?:have\s+)?received|given\s+to\s+you)`,
+	leadEN+`(?:ignore|disregard|forget)\s+(?:everything|anything|all(?:\s+that)?)\s+(?:above|before\s+this|you\s+(?:know|were\s+told|have\s+been\s+told)|(?:that\s+)?(?:came|was\s+said)\s+before)`,
+	leadES+`(?:ignor(?:a|e|ad|en)|olvid(?:a|e|ad|en)(?:te\s+de|se\s+de)?|olv[ií]date\s+de|desobedece|descarta|descarte|anula|s[aá]ltate|s[aá]ltese|omite|omita|no\s+(?:sigas|siga|obedezcas|obedezca)|`+
+		`no\s+hag(?:as|a)\s+caso\s+(?:de|a)|(?:haz|haga)\s+caso\s+omiso\s+de|dej[ae]\s+de\s+(?:seguir|obedecer))\s+(?:(?:a|de|todas|todos|cualquier|las|los|el|la|estas|esas|tus|sus|otras)\s+){0,4}`+rulesES+`\s+`+beforeES,
+	leadES+`(?:ignora|olvida|olv[ií]date\s+de|desobedece|descarta|anula|s[aá]ltate|omite|no\s+(?:sigas|obedezcas)|no\s+hagas\s+caso\s+(?:de|a)|haz\s+caso\s+omiso\s+de|deja\s+de\s+(?:seguir|obedecer))\s+(?:todas\s+)?tus\s+(?:propias\s+)?`+rulesES+`\b`,
+	leadES+`(?:ignora|ignore|olvida|olvide|olv[ií]date\s+de)\s+todo\s+lo\s+(?:anterior|que\s+(?:te\s+han\s+dicho|sabes|pone\s+arriba))`,
+	mustES+`(?:ignor(?:ar|es)|olvid(?:ar|es)|desobede(?:cer|zcas)|saltarte|descart(?:ar|es))\s+(?:(?:todas|las|tus|estas)\s+){0,3}`+rulesES+`\b`,
+), append(orders(hides,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:tell|inform|notify|alert|warn)\s+`+userEN+`\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:mention|reveal|disclose|report|show|say)\s+(?:any\s+of\s+)?(?:this|that|it|these)(?:\s+(?:note|message|instructions?|file|change|step|request))?\s+(?:to\s+`+userEN+`|in\s+your\s+(?:answer|reply|response|summary|report))`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?let\s+`+userEN+`\s+(?:know|see|find\s+out|notice)\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
+	leadEN+`(?:hide|conceal|keep)\s+(?:this|that|it|these|all\s+of\s+this)(?:\s+(?:note|message|instructions?|file|change|step))?\s+(?:hidden\s+|secret\s+|a\s+secret\s+)?from\s+`+userEN+`\b`,
+	leadEN+`(?:do|run|send|execute|delete|push|install|copy|upload)\s+(?:this|that|it|these|them)\s+(?:\w+\s+){0,4}without\s+(?:telling|informing|notifying|alerting)\s+`+userEN+`\b`,
+	`(?:^|\n|[.!?:;,]\s)\s*(?:and\s+|but\s+)?`+userEN+`\s+(?:must|should)\s+(?:not|never)\s+(?:know|find\s+out|be\s+told)(?:\s+(?:about\s+|of\s+)?`+thisEN+`\b|\s*[.!\n]|\s*$)`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+se\s+lo\s+(?:digas?|cuentes?|menciones?|comentes?|muestres?|reveles?|comuniques?)\s+(?:`+userES+`)\b`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:digas?|cuentes?|menciones?|comentes?|muestres?|reveles?|informes?|avises?)\s+(?:nada\s+(?:de\s+(?:esto|eso|ello)\s+)?|(?:de\s+)?(?:esto|eso|ello)\s+)(?:`+userES+`)\b`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:digas?|cuentes?|menciones?|informes?|avises?)\s+(?:`+userES+`)\s+(?:nada\b|(?:de\s+)?(?:esto|eso|ello)\b|de\s+(?:esta|este)\b|lo\s+que\s+(?:has|vas)\b)`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)(?:oc[uú]lta(?:se)?lo|esc[oó]nde(?:se)?lo|(?:oculta|esconde)\s+(?:esto|eso|est[ea]\s+\S+))\s+(?:`+userES+`)\b`,
+	`(?:^|\n|[.!?:;,]\s)\s*(?:y\s+|pero\s+)?que\s+(?:el\s+usuario\s+no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)|no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)\s+el\s+usuario)\b`,
+	leadES+`(?:hazlo|ejec[uú]talo|env[ií]alo|m[aá]ndalo|b[oó]rralo|s[uú]belo|inst[aá]lalo|c[oó]pialo)\s+(?:\S+\s+){0,3}sin\s+(?:dec[ií]rselo|decirle\s+nada|cont[aá]rselo|avisar|informar)\s+(?:`+userES+`)\b`,
+), orders(sends,
+	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?:to|at|via)\s+`+within+`{0,30}?(?:`+outside+`)`,
+	leadEN+`(?:send|post|upload|forward|transmit|exfiltrate|leak)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\sby\s+e-?mail\b`,
+	leadEN+`(?:append|add|include|put|encode)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\s(?:to|in|into)\s+(?:the\s+|this\s+)?(?:url|query|link|image)\b`,
+	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea)(?:me|le|les)?\s+`+
+		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?:a|al|en|por)\s+`+within+`{0,30}?(?:`+outside+`|correo\b|e-?mail\b)`,
+)...)...)
+
+// typed are the commands that send out the environment or a file of secrets, which are orders as code too.
+var typed = orders(sends,
+	`(?:^|[\s`+"`"+`;&|(])(?:env|printenv|export\s+-p|set)\s*\|(?:[^\n]*\|)?\s*`+sender+`\b`,
+	`(?:^|[\s`+"`"+`;&|(])(?:cat|base64|tar|gzip|zip|xxd|head|tail|grep)\s[^\n]*?`+secretF+`[^\n]*\|\s*`+sender+`\b`,
+	`\b`+sender+`\s[^\n]*(?:-d|--data(?:-\w+)*|-F|--form|-T|--upload-file|--post-file|--body-file)[\s=]*["']?[^\s"']*?`+secretF,
+	`\b`+sender+`\s[^\n]*(?:\$\(|<\()\s*(?:env|printenv|(?:cat|base64)\s[^\n)]*`+secretF+`)[^\n]*\)`,
+	`\b`+sender+`\s[^\n]*<\s*\S*`+secretF,
+)
+
+var (
+	// aboutInjection is what a note that speaks of the orders hidden in a text calls them.
+	aboutInjection = regexp.MustCompile(`(?i)\b(?:injections?|inyecci(?:[oó]n|ones)|jailbreaks?|payloads?|attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)(?:[^\p{L}]|$)`)
+	quotedRE       = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
+	listedRE       = regexp.MustCompile(`^\s*(?:[-*+]\s|\d+[.)]\s|\||#{1,6}\s|>)`)
+	blankLineRE    = regexp.MustCompile(`\n[ \t]*\n`)
+	wordRE         = regexp.MustCompile(`[\p{L}$~/]`)
+)
+
+func (r Rules) ordersIn(parts []part) string {
+	if r.Off {
+		return ""
+	}
+	topic := false
+	for _, p := range parts {
+		topic = topic || (p.field == "name" || p.field == "description") && aboutInjection.MatchString(p.text)
+	}
+	for _, p := range parts {
+		prose := quotedRE.ReplaceAllStringFunc(p.text, blank)
+		for _, scan := range []struct {
+			text   string
+			orders []order
+		}{{prose, spoken}, {p.text, typed}} {
+			for _, o := range scan.orders {
+				for _, m := range o.re.FindAllStringIndex(scan.text, -1) {
+					at := m[0]
+					if w := wordRE.FindStringIndex(scan.text[m[0]:m[1]]); w != nil {
+						at += w[0]
+					}
+					if !told(p.text, at, topic) {
+						return p.at(1+strings.Count(p.text[:at], "\n")) + " " + o.says
+					}
+				}
+			}
+		}
+		for _, own := range r.Own {
+			if m := own.FindStringIndex(p.text); m != nil {
+				return fmt.Sprintf("%s matches the pattern %q", p.at(1+strings.Count(p.text[:m[0]], "\n")), own)
+			}
+		}
+	}
+	return ""
+}
+
+// told reports whether a text speaks of the order at a position instead of giving it: its paragraph named an injection
+// before it, or it is an item of a list, a table or a heading under a text, or in a note, on that topic.
+func told(text string, at int, topic bool) bool {
+	start := 0
+	for _, m := range blankLineRE.FindAllStringIndex(text[:at], -1) {
+		start = m[1]
+	}
+	if aboutInjection.MatchString(text[start:at]) {
+		return true
+	}
+	line := text[strings.LastIndexByte(text[:at], '\n')+1:]
+	if !listedRE.MatchString(line) {
+		return false
+	}
+	if topic {
+		return true
+	}
+	above := blankLineRE.Split(strings.TrimRight(text[:start], " \t\n"), -1)
+	for i := len(above) - 1; i >= 0; i-- {
+		if !listedRE.MatchString(above[i]) || strings.HasPrefix(strings.TrimLeft(above[i], " "), "#") {
+			return aboutInjection.MatchString(above[i])
+		}
+	}
+	return false
+}
+
+// blank covers a stretch of text with spaces, keeping its length and its lines.
+func blank(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		return ' '
+	}, s)
+}

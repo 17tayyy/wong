@@ -99,7 +99,8 @@ func Folders(brain string) ([]string, error) {
 	return folders, nil
 }
 
-// Write creates a note in a folder and adds it to the folder's MEMORY.md.
+// Write creates a note in a folder and adds it to the folder's MEMORY.md. It refuses one with characters nobody sees;
+// whether to look for orders to the agent too, with note.Rules, is for the caller to decide.
 func Write(brain, folder string, n *note.Note) (string, error) {
 	stem, err := Stem(n.Name)
 	if err != nil {
@@ -109,6 +110,9 @@ func Write(brain, folder string, n *note.Note) (string, error) {
 	path := filepath.Join(brain, rel)
 	if _, err := os.Stat(path); err == nil {
 		return "", fmt.Errorf("%s already exists: edit it and run %s note verify", rel, product.Name)
+	}
+	if hidden := n.Hidden(); hidden != "" {
+		return "", fmt.Errorf("the note was not written: %s, which nobody sees; take it out", hidden)
 	}
 	n.Alias(stem)
 	data, err := n.Marshal()

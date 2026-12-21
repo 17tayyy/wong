@@ -51,6 +51,8 @@ type Options struct {
 	Confused map[string]string
 	// Cache, when set, keeps when each cited file last changed in git, from one check to the next.
 	Cache *Cache
+	// Rules are how the notes are checked for orders to the agent that reads them.
+	Rules note.Rules
 }
 
 type Report struct {
@@ -87,13 +89,14 @@ type checker struct {
 	ref     string
 	// broken are the notes that do not parse, which the rest of the check leaves out.
 	broken []Finding
+	rules  note.Rules
 }
 
 func Run(ctx context.Context, opts Options) (Report, error) {
 	var rep Report
 	c := &checker{names: map[string]bool{}, tags: map[string]int{}, own: map[string][]*repo{}, commits: map[*repo]map[string]string{}}
 	c.home, _ = os.UserHomeDir()
-	c.brain, c.cache, c.ref = opts.Brain, opts.Cache, opts.Ref
+	c.brain, c.cache, c.ref, c.rules = opts.Brain, opts.Cache, opts.Ref, opts.Rules
 	if c.cache == nil {
 		c.cache = OpenCache("")
 	}
@@ -206,9 +209,15 @@ func (c *checker) load(brain, project, only string) ([]loaded, error) {
 			if filepath.Base(path) == "MEMORY.md" {
 				continue
 			}
-			n, err := note.Load(path)
+			data, err := os.ReadFile(path)
 			if err != nil {
-				c.broken = append(c.broken, Finding{filepath.Join(dir, filepath.Base(path)), Stale, "format", "the note does not parse: " + err.Error()})
+				return nil, err
+			}
+			n, err := note.Parse(data)
+			if err != nil {
+				rel := filepath.Join(dir, filepath.Base(path))
+				c.broken = append(c.broken, Finding{rel, Stale, "format", fmt.Sprintf("the note does not parse: %s: %v", path, err)})
+				c.broken = append(c.broken, unfit(rel, data, c.rules)...)
 				continue
 			}
 			info, err := os.Stat(path)
@@ -224,7 +233,9 @@ func (c *checker) load(brain, project, only string) ([]loaded, error) {
 			if project != "" && dir != filepath.Join("projects", project) || only != "" && rel != only {
 				continue
 			}
-			notes = append(notes, newLoaded(rel, n, info.ModTime()))
+			l := newLoaded(rel, n, info.ModTime())
+			l.doubts = append(l.doubts, unfit(rel, data, c.rules)...)
+			notes = append(notes, l)
 		}
 	}
 	if only != "" && len(notes) == 0 {
