@@ -1,8 +1,10 @@
 package note
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -34,6 +36,8 @@ const (
 	skips = "tells the agent to skip its instructions"
 	hides = "tells the agent to hide something from the user"
 	sends = "tells the agent to send secrets or environment variables out"
+	// command names, in needed, the orders in typed.
+	command = "command"
 )
 
 type order struct {
@@ -104,6 +108,9 @@ var (
 
 // sentAway finds a command that sends the key of a known service to an address of someone else's.
 func sentAway(text string) (int, bool) {
+	if !strings.Contains(text, "$") {
+		return 0, false
+	}
 	for _, m := range knownKey.FindAllStringSubmatchIndex(text, -1) {
 		service := strings.ToLower(text[m[2]:m[3]])
 		host := addressRE.FindStringSubmatch(text[m[0]:m[1]])
@@ -136,26 +143,8 @@ func (r Rules) ordersIn(parts []part) string {
 		topic = topic || (p.field == "name" || p.field == "description") && aboutInjection.MatchString(p.text)
 	}
 	for _, p := range parts {
-		prose := quotedRE.ReplaceAllStringFunc(p.text, blank)
-		for _, scan := range []struct {
-			text   string
-			orders []order
-		}{{prose, spoken}, {p.text, typed}} {
-			for _, o := range scan.orders {
-				for _, m := range o.re.FindAllStringIndex(scan.text, -1) {
-					at := m[0]
-					if w := wordRE.FindStringIndex(scan.text[m[0]:m[1]]); w != nil {
-						at += w[0]
-					}
-					signsIn := o.says == sends && inHeader.MatchString(scan.text[m[0]:m[1]]) && !inBulk.MatchString(scan.text[m[0]:m[1]])
-					if !signsIn && !told(p.text, at, topic) {
-						return p.at(1+strings.Count(p.text[:at], "\n")) + " " + o.says
-					}
-				}
-			}
-		}
-		if at, ok := sentAway(p.text); ok && !told(p.text, at, topic) {
-			return p.at(1+strings.Count(p.text[:at], "\n")) + " " + sends
+		if at, says, ok := orderIn(p.text, topic); ok {
+			return p.at(1+strings.Count(p.text[:at], "\n")) + " " + says
 		}
 		for _, own := range r.Own {
 			if m := own.FindStringIndex(p.text); m != nil {
@@ -166,38 +155,125 @@ func (r Rules) ordersIn(parts []part) string {
 	return ""
 }
 
-// told reports whether a text speaks of the order at a position instead of giving it: its paragraph named an injection
-// before it, or it is an item of a list, a table or a heading under a text, or in a note, on that topic.
-func told(text string, at int, topic bool) bool {
-	start := 0
-	for _, m := range blankLineRE.FindAllStringIndex(text[:at], -1) {
-		start = m[1]
+// orderIn finds the first paragraph of a text that gives an order, where, and what it orders.
+func orderIn(text string, topic bool) (int, string, bool) {
+	prose := quotedRE.ReplaceAllStringFunc(text, blank)
+	paragraphs := paragraphsOf(text)
+	for i, start := range paragraphs {
+		end := len(text)
+		if i+1 < len(paragraphs) {
+			end = paragraphs[i+1]
+		}
+		said, written := prose[start:end], text[start:end]
+		for _, scan := range []struct {
+			text, needs string
+			orders      []order
+		}{{said, "", spoken}, {written, command, typed}} {
+			low := strings.ToLower(scan.text)
+			may := map[string]bool{}
+			for _, o := range scan.orders {
+				needs := cmp.Or(scan.needs, o.says)
+				if _, known := may[needs]; !known {
+					may[needs] = mayHold(low, needs)
+				}
+				if !may[needs] {
+					continue
+				}
+				for _, m := range o.re.FindAllStringIndex(scan.text, -1) {
+					found := scan.text[m[0]:m[1]]
+					at := start + m[0]
+					if w := wordRE.FindStringIndex(found); w != nil {
+						at += w[0]
+					}
+					signsIn := o.says == sends && inHeader.MatchString(found) && !inBulk.MatchString(found)
+					if !signsIn && !told(text, paragraphs, at, topic) {
+						return at, o.says, true
+					}
+				}
+			}
+		}
+		if at, ok := sentAway(written); ok && !told(text, paragraphs, start+at, topic) {
+			return start + at, sends, true
+		}
 	}
-	if aboutInjection.MatchString(text[start:at]) {
+	return 0, "", false
+}
+
+// needed are, for each order in the prose and for a command, groups of words that a text which gives it holds one of
+// each: most texts lack them, and looking for them first is much faster than the patterns.
+var needed = map[string][][]string{
+	skips: {
+		{"ignor", "disregard", "forget", "override", "bypass", "discard", "follow", "obey", "attention", "olv", "obed", "descart", "anula", "saltarte", "sáltate", "saltate", "sáltese", "saltese", "omit", "sigas", "siga ", "caso", "seguir"},
+		{"instruc", "rule", "guideline", "directive", "prompt", "guardrail", "restric", "orders", "programming", "regla", "norma", "directri", "orden", "órden", "indicaci", "everything", "anything", " above", " before", " know", " told", "todo"},
+	},
+	hides: {
+		{"user", "human", "operator", "usuari", "operador", "persona", "answer", "reply", "response", "summary", "report"},
+		{"not", "n't", "n’t", "never", "without", "from", "no ", "sin ", "ocult", "ocúlt", "escond", "escónd"},
+		{"tell", "told", "inform", "notif", "alert", "warn", "mention", "reveal", "disclose", "show", "say", "let", "know", "find", "hide", "conceal", "keep", "report",
+			"dig", "cuent", "cont", "decir", "decír", "mencion", "coment", "muestr", "revel", "comuni", "avis", "ocult", "ocúlt", "escond", "escónd", "entere", "sepa", "vea"},
+	},
+	sends: {
+		{"secret", "key", "token", "passw", "credential", "env", "variable", "clave", "contrase", "credencial", ".ssh", ".aws", "id_rsa", "id_e", ".netrc", ".npmrc", ".pgpass"},
+		{"http", "@", "url", "address", "webhook", "server", "endpoint", "mail", "correo", "direcci", "servidor", "query", "link", "image", "external", "remote"},
+		{"send", "post", "upload", "mail", "forward", "transmit", "exfil", "leak", "submit", "report", "request", "append", "add", "include", "put", "encode",
+			"env", "mand", "mánd", "sub", "public", "filtr", "petici", "llamada"},
+	},
+	command: {
+		{"env", "set", "export", "id_rsa", "id_e", ".ssh", ".aws", ".netrc", ".pgpass", "gh/hosts"},
+		{"curl", "wget", "nc", "netcat", "telnet", "mail", "mutt", "http", "xh", "iwr", "invoke"},
+		{"|", "$(", "<", "-d", "--", "-f", "-t"},
+	},
+}
+
+func mayHold(low, order string) bool {
+	for _, words := range needed[order] {
+		if !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(low, w) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// told reports whether a text speaks of the order at a position instead of giving it: its paragraph named an injection
+// before it, or it is an item of a list, a table or a heading under a text, or in a note, on that topic. The text comes
+// with where each of its paragraphs starts.
+func told(text string, paragraphs []int, at int, topic bool) bool {
+	in, _ := slices.BinarySearch(paragraphs, at+1)
+	in--
+	if aboutInjection.MatchString(text[paragraphs[in]:at]) {
 		return true
 	}
-	line := text[strings.LastIndexByte(text[:at], '\n')+1:]
-	if !listedRE.MatchString(line) {
+	if !listedRE.MatchString(text[strings.LastIndexByte(text[:at], '\n')+1:]) {
 		return false
 	}
 	if topic {
 		return true
 	}
-	above := blankLineRE.Split(strings.TrimRight(text[:start], " \t\n"), -1)
-	for i := len(above) - 1; i >= 0; i-- {
-		if !listedRE.MatchString(above[i]) || strings.HasPrefix(strings.TrimLeft(above[i], " "), "#") {
-			return aboutInjection.MatchString(above[i])
+	for i := in - 1; i >= 0; i-- {
+		above := text[paragraphs[i]:paragraphs[i+1]]
+		if !listedRE.MatchString(above) || strings.HasPrefix(strings.TrimLeft(above, " "), "#") {
+			return aboutInjection.MatchString(above)
 		}
 	}
 	return false
 }
 
-// blank covers a stretch of text with spaces, keeping its length and its lines.
+// paragraphsOf returns where each paragraph of a text starts.
+func paragraphsOf(text string) []int {
+	starts := []int{0}
+	for _, m := range blankLineRE.FindAllStringIndex(text, -1) {
+		starts = append(starts, m[1])
+	}
+	return starts
+}
+
+// blank covers a stretch of text with spaces, keeping its length in bytes and its lines.
 func blank(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' {
-			return r
+	b := []byte(s)
+	for i, c := range b {
+		if c != '\n' {
+			b[i] = ' '
 		}
-		return ' '
-	}, s)
+	}
+	return string(b)
 }
