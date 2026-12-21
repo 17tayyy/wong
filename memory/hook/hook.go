@@ -61,6 +61,8 @@ type Env struct {
 	Home    string
 	Repos   repos.Registry
 	Tracker check.Tracker
+	// GitHub reads the GitHub issues the reminders wait for, or is nil when this machine reads none.
+	GitHub check.IssueReader
 	// Server is the server this machine syncs the brain with, or nil when it has none.
 	Server Server
 	// Reads, when set, keeps the notes the sessions read; without it, the Server does, when it can.
@@ -203,6 +205,7 @@ func sessionStart(ctx context.Context, in Input, env Env) string {
 		waiting = w
 		findings = slices.DeleteFunc(findings, func(f check.Finding) bool { return !f.Deploy() && slices.Contains(waiting, f.Note) })
 	}
+	reminders(ctx, &b, env, project)
 	list := fmt.Sprintf("`%s check --project %s` lists everything", product.Name, project)
 	if tl, ok := env.Server.(TaskLister); ok {
 		list = fmt.Sprintf("`%s check --project %s` and %s list everything", product.Name, project, tl.TasksCommand(project))

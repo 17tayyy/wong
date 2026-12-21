@@ -1,0 +1,168 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/reminder"
+	"github.com/17tayyy/wong/memory/repos"
+)
+
+func newReminderCmd(brain *string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "reminder",
+		Short: "Keep what is left to do in a project, and bring it back when its time comes",
+		Long: "Keep what is left to do in a project and is no knowledge for a note: a reminder comes due\n" +
+			"on a date or when something happens, and then shows when a session starts in its project,\n" +
+			"until someone marks it done.",
+	}
+	cmd.AddCommand(newReminderAddCmd(brain), newReminderLsCmd(brain), newReminderDoneCmd(brain))
+	return cmd
+}
+
+func newReminderAddCmd(brain *string) *cobra.Command {
+	var project, who, when, session string
+	cmd := &cobra.Command{
+		Use:   "add <text>",
+		Short: "Leave a reminder in a project",
+		Long: "Leave a reminder in a project. Without --when, it is due from the next session on.\n\n" +
+			"--when takes what makes it due:\n" +
+			"  2026-12-17                that day, at 9:00\n" +
+			"  issue:ENG-15              the Linear issue closes, completed or canceled\n" +
+			"  issue:acme/acme-api#15    the GitHub issue closes\n" +
+			"  release:acme-api          the repo gets its next v* tag\n" +
+			"  main:acme-api             the repo's main branch gets new commits\n\n" +
+			"A repo is named by its folder, or by its owner/name on GitHub.",
+		Example: `  wong reminder add "Delete the note on the old webhook" --when issue:ENG-15
+  wong reminder add "See how the trial went" --when 2026-12-17 --for user`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			reg, err := registry()
+			if err != nil {
+				return err
+			}
+			if project == "" {
+				if project = projectHere(reg); project == "" {
+					return errors.New("this folder is in no project of the brain: say which with --project")
+				}
+			}
+			r, err := reminder.New(strings.Join(args, " "), project, who, when, signer(session), time.Now())
+			if err != nil {
+				return err
+			}
+			r.Seen = check.LatestRelease(reg, r.When)
+			if err := reminder.Save(*brain, r); err != nil {
+				return err
+			}
+			note := r.Note(time.Now())
+			if note == "" {
+				note = "due from the next session on"
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s: a reminder for the %s in %s, %s\n", r.ID, r.For, r.Project, note)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "the project it is of (default: the one of this folder's repo)")
+	cmd.Flags().StringVar(&who, "for", reminder.ForAgent, "who it is for: agent or user")
+	cmd.Flags().StringVar(&when, "when", "", "what makes it due: a date, issue:<ref>, release:<repo> or main:<repo>")
+	sessionFlag(cmd, &session, "leaves it")
+	return cmd
+}
+
+func newReminderLsCmd(brain *string) *cobra.Command {
+	var project string
+	cmd := &cobra.Command{
+		Use:   "ls",
+		Short: "List the reminders left to do, the ones of this folder's project or every one",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			opts, err := checkOptions(cmd.Context(), *brain, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if opts.Project = project; project == "" {
+				opts.Project = projectHere(opts.Repos)
+			}
+			left, err := check.Reminders(cmd.Context(), opts)
+			if err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "wong:", err)
+			}
+			if len(left) == 0 {
+				fmt.Fprintln(cmd.OutOrStdout(), "no reminders left to do")
+				return nil
+			}
+			now := time.Now()
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+			for _, r := range left {
+				text := r.Text
+				if note := r.Note(now); note != "" {
+					text += " (" + note + ")"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\tfor the %s\t%s\n", r.ID, r.State(now), r.Project, r.For, text)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&project, "project", "", "list only this project's reminders")
+	return cmd
+}
+
+func newReminderDoneCmd(brain *string) *cobra.Command {
+	var session string
+	cmd := &cobra.Command{
+		Use:   "done <id>...",
+		Short: "Mark reminders done: they leave the lists, and the brain keeps who did them and when",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var errs error
+			for _, id := range args {
+				r, err := reminder.Finish(*brain, id, signer(session), time.Now())
+				if err != nil {
+					errs = errors.Join(errs, err)
+					continue
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "done %s: %s\n", r.ID, r.Text)
+			}
+			return errs
+		},
+	}
+	sessionFlag(cmd, &session, "did it")
+	return cmd
+}
+
+func sessionFlag(cmd *cobra.Command, session *string, what string) {
+	cmd.Flags().StringVar(session, "session", os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		"the agent's session that "+what+", instead of the user (default: Claude Code's, when it runs this)")
+}
+
+// signer signs what a session did with its id, and what no session did as the user's.
+func signer(session string) string {
+	if session == "" {
+		return reminder.ByUser
+	}
+	return reminder.BySession(session)
+}
+
+func registry() (repos.Registry, error) {
+	path, err := repos.DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	return repos.Load(path)
+}
+
+// projectHere is the project of the repo the command runs in, or "" when it is in none.
+func projectHere(reg repos.Registry) string {
+	top, err := gitOut("", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	return reg.ProjectOf(repos.InMain(top))
+}

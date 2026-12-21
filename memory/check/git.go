@@ -22,6 +22,8 @@ type repo struct {
 	release struct {
 		name string
 		when time.Time
+		// annotated says the tag has a date of its own; a lightweight one has its commit's, which may be much older.
+		annotated bool
 	}
 	head struct {
 		branch, sha string
@@ -73,15 +75,21 @@ func openRepo(dir, ref string) (*repo, error) {
 	for _, sha := range strings.Fields(out) {
 		r.remote[sha] = true
 	}
-	if out, err := git(dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"); err == nil {
-		if name, unix, ok := strings.Cut(strings.TrimSpace(out), " "); ok {
-			if seconds, err := strconv.ParseInt(unix, 10, 64); err == nil {
-				r.release.name, r.release.when = name, time.Unix(seconds, 0)
+	r.readDeploys()
+	return r, nil
+}
+
+// readDeploys reads the repo's newest version tag and the last commit of its main branch on the remote.
+func (r *repo) readDeploys() {
+	if out, err := git(r.dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix) %(objecttype)", "refs/tags/v*"); err == nil {
+		if f := strings.Fields(out); len(f) == 3 {
+			if seconds, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+				r.release.name, r.release.when, r.release.annotated = f[0], time.Unix(seconds, 0), f[2] == "tag"
 			}
 		}
 	}
 	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master"} {
-		out, err := git(dir, "", "log", "-1", "--format=%H %ct", ref)
+		out, err := git(r.dir, "", "log", "-1", "--format=%H %ct", ref)
 		sha, unix, ok := strings.Cut(strings.TrimSpace(out), " ")
 		seconds, perr := strconv.ParseInt(unix, 10, 64)
 		if err != nil || !ok || perr != nil {
@@ -89,14 +97,13 @@ func openRepo(dir, ref string) (*repo, error) {
 		}
 		branch := ref
 		if ref == "origin/HEAD" {
-			if b, err := git(dir, "", "rev-parse", "--abbrev-ref", ref); err == nil {
+			if b, err := git(r.dir, "", "rev-parse", "--abbrev-ref", ref); err == nil {
 				branch = strings.TrimSpace(b)
 			}
 		}
 		r.head.branch, r.head.sha, r.head.when = strings.TrimPrefix(branch, "origin/"), sha[:min(len(sha), 7)], time.Unix(seconds, 0)
 		break
 	}
-	return r, nil
 }
 
 func (r *repo) rel(path string) (string, bool) {

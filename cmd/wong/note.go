@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/17tayyy/wong/internal/github"
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/check"
@@ -382,7 +383,7 @@ func checkOptions(ctx context.Context, brainDir string, warn io.Writer) (check.O
 	if err != nil {
 		return check.Options{}, err
 	}
-	opts := check.Options{Brain: brainDir, Repos: reg}
+	opts := check.Options{Brain: brainDir, Repos: reg, GitHub: github.New()}
 	if c := linearClient(ctx, brainDir, warn); c != nil {
 		opts.Tracker = c
 	}

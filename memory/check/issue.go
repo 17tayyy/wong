@@ -2,7 +2,7 @@ package check
 
 import "time"
 
-// Issue is a Linear issue as the check reads it: where it stands, and when it was closed, if it was.
+// Issue is an issue of Linear, or of GitHub for a reminder, as the check reads it: where it stands, and when it was closed, if it was.
 type Issue struct {
 	Identifier string
 	State      string

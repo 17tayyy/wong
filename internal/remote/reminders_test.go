@@ -1,0 +1,203 @@
+package remote
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/17tayyy/wong/internal/seal"
+	"github.com/17tayyy/wong/memory"
+	"github.com/17tayyy/wong/memory/reminder"
+)
+
+func leave(t *testing.T, m machine, when string) reminder.Reminder {
+	t.Helper()
+	r, err := reminder.New("Do what is left", "acme", "", when, reminder.ByUser, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reminder.Save(m.brain, r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func left(t *testing.T, brain string) map[string]reminder.Reminder {
+	t.Helper()
+	all, err := reminder.Load(brain, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]reminder.Reminder{}
+	for _, r := range all {
+		byID[r.ID] = r
+	}
+	return byID
+}
+
+func TestRemindersTravelBetweenMachines(t *testing.T) {
+	_, _, desktop, laptop := setup(t)
+	r := leave(t, desktop, "issue:ENG-15")
+	if !memory.Synced(r.Path()) {
+		t.Errorf("%s does not travel", r.Path())
+	}
+	push(t, desktop)
+	pull(t, laptop)
+	if got, ok := left(t, laptop.brain)[r.ID]; !ok || got.Text != r.Text || got.When != r.When || !got.Created.Equal(r.Created) {
+		t.Fatalf("on the laptop = %+v", got)
+	}
+
+	if _, err := reminder.Finish(laptop.brain, r.ID, reminder.ByUser, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	push(t, laptop)
+	pull(t, desktop)
+	if got := left(t, desktop.brain); len(got) != 0 {
+		t.Errorf("done on the laptop, left on the desktop: %+v", got)
+	}
+}
+
+func TestAReminderChangedOnTwoMachinesMergesWithoutAConflict(t *testing.T) {
+	_, _, desktop, laptop := setup(t)
+	pushed, pulled := leave(t, desktop, "issue:ENG-15"), leave(t, desktop, "issue:ENG-16")
+	push(t, desktop)
+	pull(t, laptop)
+	for _, r := range []reminder.Reminder{pushed, pulled} {
+		if _, err := reminder.Finish(laptop.brain, r.ID, reminder.ByUser, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		r.Happened = &reminder.Event{What: "it closed", At: time.Now().UTC().Truncate(time.Second)}
+		if err := reminder.Save(desktop.brain, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push(t, desktop)
+
+	res := push(t, laptop)
+	if len(res.Conflicts) != 0 || len(res.Pushed) != 2 {
+		t.Errorf("the laptop's push = %+v", res)
+	}
+	if res := pull(t, desktop); len(res.Conflicts) != 0 || len(left(t, desktop.brain)) != 0 {
+		t.Errorf("the desktop's pull = %+v, left %+v", res, left(t, desktop.brain))
+	}
+
+	again := leave(t, desktop, "issue:ENG-17")
+	push(t, desktop)
+	pull(t, laptop)
+	if _, err := reminder.Finish(laptop.brain, again.ID, reminder.ByUser, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	again.Happened = &reminder.Event{What: "it closed", At: time.Now().UTC().Truncate(time.Second)}
+	if err := reminder.Save(desktop.brain, again); err != nil {
+		t.Fatal(err)
+	}
+	push(t, desktop)
+	if res := pull(t, laptop); len(res.Conflicts) != 0 || len(left(t, laptop.brain)) != 0 {
+		t.Errorf("the laptop's pull = %+v, left %+v", res, left(t, laptop.brain))
+	}
+}
+
+const closedIssue = `{"action": %q, "issue": {"number": 15, "state_reason": %q, "closed_at": "2026-12-10T10:00:00Z"}, "repository": {"full_name": "Acme/acme-api"}}`
+
+// happen sends a server the webhooks of a release, a push to main, a Linear issue and a GitHub issue that close.
+func happen(t *testing.T, url string) {
+	t.Helper()
+	github := func(event, body string) {
+		if code := deliver(t, url+"/hooks/github", map[string]string{"X-GitHub-Event": event, "X-Hub-Signature-256": "sha256=" + sign(githubSecret, body)}, body); code != http.StatusOK {
+			t.Fatalf("%s: status %d", event, code)
+		}
+	}
+	for _, ref := range []string{"refs/tags/v1.4.0", "refs/heads/main"} {
+		github("push", `{"ref": "`+ref+`", "after": "9f8e7d6c5b4a3928", "created": true, "deleted": false, "pusher": {"name": "colleague"},
+  "repository": {"full_name": "Acme/acme-api", "default_branch": "main"}, "commits": []}`)
+	}
+	github("issues", fmt.Sprintf(closedIssue, "opened", ""))
+	github("issues", fmt.Sprintf(closedIssue, "closed", "not_planned"))
+	linear := linearPayload("Done", "completed", time.Now())
+	if code := deliver(t, url+"/hooks/linear", map[string]string{"Linear-Signature": sign(linearSecret, linear)}, linear); code != http.StatusOK {
+		t.Fatalf("linear: status %d", code)
+	}
+}
+
+// waiting leaves a reminder for each thing happen reports, by folder and by GitHub name, and one for another repo.
+func waiting(t *testing.T, m machine) (want map[string]string, other reminder.Reminder) {
+	t.Helper()
+	today := time.Now().UTC().Format(time.DateOnly)
+	want = map[string]string{
+		leave(t, m, "release:acme-api").ID:       "acme-api released v1.4.0 on " + today + ", pushed by colleague",
+		leave(t, m, "main:acme/acme-api").ID:     "acme/acme-api got new commits on main up to 9f8e7d6 on " + today + ", pushed by colleague",
+		leave(t, m, "issue:acme/acme-api#15").ID: "Acme/acme-api#15 was canceled, not completed, on 2026-12-10 (closed as not planned)",
+		leave(t, m, "issue:ENG-15").ID:           "ENG-15 was completed on 2026-10-20 (Done)",
+	}
+	return want, leave(t, m, "release:acme-web")
+}
+
+func TestWebhooksMakeRemindersDue(t *testing.T) {
+	url, desktop := hookSetup(t)
+	want, other := waiting(t, desktop)
+	push(t, desktop)
+
+	happen(t, url)
+
+	pull(t, desktop)
+	got := left(t, desktop.brain)
+	for id, why := range want {
+		if r := got[id]; r.State(time.Now()) != reminder.Due || r.Note(time.Now()) != why {
+			t.Errorf("%s: %s, %q, want %q", r.When, r.State(time.Now()), r.Note(time.Now()), why)
+		}
+	}
+	if r := got[other.ID]; r.State(time.Now()) != reminder.Open {
+		t.Errorf("another repo's release made %s due", r.When)
+	}
+}
+
+func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "wong.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	srv := httptest.NewServer(Handler(store, slog.New(slog.NewTextHandler(io.Discard, nil)), Webhooks{GitHubSecret: githubSecret, LinearSecret: linearSecret}))
+	t.Cleanup(srv.Close)
+	token, err := store.NewToken("desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := machine{brain: t.TempDir(), client: NewClient(srv.URL, token, 5*time.Second)}
+	desktop.client.Device = newDevice(t)
+	key, _ := seal.NewKey()
+	recovery, _ := seal.RecoveryDevice(seal.NewRecovery())
+	if err := desktop.client.StartSeal(ctx, desktop.client.Device, recovery, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(desktop.brain, "remotes.yaml"), "acme/acme-api:\n  project: acme\n  dir: acme-api\n")
+	want, other := waiting(t, desktop)
+	push(t, desktop)
+	for path, content := range serverFiles(t, store) {
+		if _, ok := reminder.IDOf(path); ok || len(content) == 0 {
+			t.Errorf("the server of a sealed brain reads %s", path)
+		}
+	}
+
+	happen(t, srv.URL)
+
+	if _, err := OpenTasks(ctx, desktop.client, desktop.brain, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	got := left(t, desktop.brain)
+	for id, why := range want {
+		if r := got[id]; r.Note(time.Now()) != why {
+			t.Errorf("%s: %q, want %q", r.When, r.Note(time.Now()), why)
+		}
+	}
+	if r := got[other.ID]; r.State(time.Now()) != reminder.Open {
+		t.Errorf("another repo's release made %s due", r.When)
+	}
+}

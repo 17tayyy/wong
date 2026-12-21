@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/17tayyy/wong/internal/github"
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/memory/check"
 )
@@ -151,11 +152,26 @@ type linearEvent struct {
 }
 
 type hookResponse struct {
-	Tasks   int    `json:"tasks"`
-	Ignored string `json:"ignored,omitempty"`
+	Tasks     int    `json:"tasks"`
+	Reminders int    `json:"reminders,omitempty"`
+	Ignored   string `json:"ignored,omitempty"`
 }
 
-// githubHook turns a push to a repo's default branch into tasks for the notes of its project that cite a removed file.
+// githubIssue is a GitHub issue that closed, which only reminders wait for: notes cite Linear's.
+type githubIssue struct {
+	Action string `json:"action"`
+	Issue  struct {
+		Number   int       `json:"number"`
+		Reason   string    `json:"state_reason"`
+		ClosedAt time.Time `json:"closed_at"`
+	} `json:"issue"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+}
+
+// githubHook turns a push to a repo's default branch into tasks for the notes of its project that cite a removed file,
+// and makes due the reminders that wait for the push or for an issue that closed.
 func githubHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		store, secret, ok := hookTarget(w, r, find, log, "github")
@@ -168,6 +184,24 @@ func githubHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 		}
 		switch r.Header.Get("X-GitHub-Event") {
 		case "push":
+		case "issues":
+			var ev githubIssue
+			if err := json.Unmarshal(body, &ev); err != nil {
+				http.Error(w, "invalid payload: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			n, why, err := takeGitHubIssue(store, ev, log)
+			if err != nil {
+				log.Error("github", "err", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			if why != "" {
+				ignore(w, log, "github", why)
+				return
+			}
+			writeJSON(w, hookResponse{Reminders: n})
+			return
 		case "ping":
 			ignore(w, log, "github", "ping")
 			return
@@ -180,7 +214,7 @@ func githubHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 			http.Error(w, "invalid payload: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		tasks, why, err := takePush(store, push, log)
+		tasks, due, why, err := takePush(store, push, log)
 		if err != nil {
 			log.Error("github", "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -190,43 +224,37 @@ func githubHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 			ignore(w, log, "github", why)
 			return
 		}
-		writeJSON(w, hookResponse{Tasks: tasks})
+		writeJSON(w, hookResponse{Tasks: tasks, Reminders: due})
 	}
 }
 
 // takePush turns a push to a repo's default branch, or a new v* tag, into tasks for the notes of the repo's project
-// that it leaves something to fix in; a sealed brain keeps it for its machines instead. why says why a push is ignored.
-func takePush(store *Store, push githubPush, log *slog.Logger) (tasks int, why string, err error) {
+// that it leaves something to fix in, and makes due the reminders that wait for it; a sealed brain keeps it for its
+// machines instead. why says why a push is ignored.
+func takePush(store *Store, push githubPush, log *slog.Logger) (tasks, due int, why string, err error) {
 	tag, isTag := strings.CutPrefix(push.Ref, "refs/tags/")
 	switch {
 	case isTag && (!versionTagRE.MatchString(tag) || !push.Created || push.Deleted):
-		return 0, "tag " + tag + " of " + push.Repository.FullName + " is not a new v* tag", nil
+		return 0, 0, "tag " + tag + " of " + push.Repository.FullName + " is not a new v* tag", nil
 	case !isTag && push.Ref != "refs/heads/"+push.Repository.DefaultBranch:
-		return 0, "not the default branch of " + push.Repository.FullName, nil
+		return 0, 0, "not the default branch of " + push.Repository.FullName, nil
 	}
 	sealed, err := store.Sealed()
 	if err != nil {
-		return 0, "", err
+		return 0, due, "", err
 	}
 	if sealed {
 		if err := keepPush(store, push, tag, isTag); err != nil {
-			return 0, "", err
+			return 0, due, "", err
 		}
 		log.Info("github kept for the machines", "repo", push.Repository.FullName)
-		return 0, "", nil
+		return 0, 0, "", nil
 	}
 	remotes, err := store.remotes()
 	if err != nil {
-		return 0, "", err
+		return 0, due, "", err
 	}
 	remote, ok := remotes.Lookup(push.Repository.FullName)
-	if !ok {
-		return 0, push.Repository.FullName + " is in no project", nil
-	}
-	notes, err := store.notes(remote.Project)
-	if err != nil {
-		return 0, "", err
-	}
 	deploy := event{Repo: remote.Dir, By: push.Pusher.Name, When: time.Now().UTC()}
 	source := "github " + push.Repository.FullName + "@"
 	if isTag {
@@ -235,13 +263,26 @@ func takePush(store *Store, push githubPush, log *slog.Logger) (tasks int, why s
 		deploy.Branch, deploy.Commit = push.Repository.DefaultBranch, push.After[:min(len(push.After), 7)]
 		source += deploy.Commit
 	}
+	if due, err = store.remind(deploy, source, push.Repository.FullName); err != nil {
+		return 0, due, "", err
+	}
+	if !ok {
+		if due == 0 {
+			why = push.Repository.FullName + " is in no project"
+		}
+		return 0, due, why, nil
+	}
+	notes, err := store.notes(remote.Project)
+	if err != nil {
+		return 0, due, "", err
+	}
 	pending, err := store.addTasks(deploy, source, notes)
 	if err != nil {
-		return 0, "", err
+		return 0, due, "", err
 	}
 	if isTag {
-		log.Info("github release", "repo", push.Repository.FullName, "tag", tag, "tasks", pending)
-		return pending, "", nil
+		log.Info("github release", "repo", push.Repository.FullName, "tag", tag, "tasks", pending, "reminders", due)
+		return pending, due, "", nil
 	}
 	removed := map[string]event{}
 	for _, c := range push.Commits {
@@ -257,12 +298,36 @@ func takePush(store *Store, push githubPush, log *slog.Logger) (tasks int, why s
 		ev := removed[p]
 		n, err := store.addTasks(ev, "github "+push.Repository.FullName+"@"+ev.Commit, notes)
 		if err != nil {
-			return 0, "", err
+			return 0, due, "", err
 		}
 		total += n
 	}
-	log.Info("github push", "repo", push.Repository.FullName, "removed", len(removed), "tasks", total)
-	return total, "", nil
+	log.Info("github push", "repo", push.Repository.FullName, "removed", len(removed), "tasks", total, "reminders", due)
+	return total, due, "", nil
+}
+
+// takeGitHubIssue makes due the reminders that wait for an issue that closed, or keeps it for the machines of a sealed
+// brain. why says why an event is ignored.
+func takeGitHubIssue(store *Store, ev githubIssue, log *slog.Logger) (due int, why string, err error) {
+	if ev.Action != "closed" || ev.Issue.Number == 0 || ev.Repository.FullName == "" {
+		return 0, strings.TrimSpace("issues " + ev.Action), nil
+	}
+	issue := github.Closed(fmt.Sprintf("%s#%d", ev.Repository.FullName, ev.Issue.Number), ev.Issue.Reason, ev.Issue.ClosedAt)
+	source := "github " + issue.Identifier
+	sealed, err := store.Sealed()
+	if err != nil {
+		return 0, "", err
+	}
+	if sealed {
+		err = store.keepEvent(event{Issue: &issue}, source, "")
+	} else {
+		due, err = store.remind(event{Issue: &issue}, source, "")
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	log.Info("github issue", "issue", issue.Identifier, "state", issue.State, "reminders", due)
+	return due, "", nil
 }
 
 type githubPull struct {
@@ -308,6 +373,7 @@ func appHook(brains Brains, hooks Webhooks, log *slog.Logger) http.HandlerFunc {
 			ignore(w, log, "github app", "installation "+id+" deleted")
 			return
 		case kind == "push":
+		case kind == "issues" && head.Action == "closed":
 		case kind == "pull_request" && slices.Contains([]string{"opened", "reopened", "synchronize"}, head.Action):
 		default:
 			ignore(w, log, "github app", strings.TrimSpace("event "+kind+" "+head.Action))
@@ -320,23 +386,31 @@ func appHook(brains Brains, hooks Webhooks, log *slog.Logger) http.HandlerFunc {
 		}
 		var push githubPush
 		var pull githubPull
+		var issue githubIssue
 		var err error
-		if kind == "push" {
+		switch kind {
+		case "push":
 			err = json.Unmarshal(body, &push)
-		} else {
+		case "issues":
+			err = json.Unmarshal(body, &issue)
+		default:
 			err = json.Unmarshal(body, &pull)
 		}
 		if err != nil {
 			http.Error(w, "invalid payload: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		total, failed := 0, false
+		total, due, failed := 0, 0, false
 		for _, account := range accounts {
 			store, err := storeOf(brains, account)
 			if err == nil && kind == "push" {
-				var n int
-				n, _, err = takePush(store, push, log)
-				total += n
+				var n, d int
+				n, d, _, err = takePush(store, push, log)
+				total, due = total+n, due+d
+			} else if err == nil && kind == "issues" {
+				var d int
+				d, _, err = takeGitHubIssue(store, issue, log)
+				due += d
 			} else if err == nil {
 				err = takePR(r.Context(), hooks.App, store, head.Installation.ID, pull.Repository.FullName, pull.Number, pull.PullRequest.Head.SHA)
 				if err == nil {
@@ -352,7 +426,7 @@ func appHook(brains Brains, hooks Webhooks, log *slog.Logger) http.HandlerFunc {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		writeJSON(w, hookResponse{Tasks: total})
+		writeJSON(w, hookResponse{Tasks: total, Reminders: due})
 	}
 }
 
@@ -386,7 +460,7 @@ func linearHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 		if !freshLinear(w, log, ev) {
 			return
 		}
-		n, why, err := takeIssue(store, ev, log)
+		n, due, why, err := takeIssue(store, ev, log)
 		if err != nil {
 			log.Error("linear", "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -396,7 +470,7 @@ func linearHook(find hookBrain, log *slog.Logger) http.HandlerFunc {
 			ignore(w, log, "linear", why)
 			return
 		}
-		writeJSON(w, hookResponse{Tasks: n})
+		writeJSON(w, hookResponse{Tasks: n, Reminders: due})
 	}
 }
 
@@ -410,11 +484,11 @@ func freshLinear(w http.ResponseWriter, log *slog.Logger, ev linearEvent) bool {
 	return true
 }
 
-// takeIssue turns an issue that is now closed into tasks for the notes that cite it, or keeps it for the machines of
-// a sealed brain. why says why an event is ignored.
-func takeIssue(store *Store, ev linearEvent, log *slog.Logger) (tasks int, why string, err error) {
+// takeIssue turns an issue that is now closed into tasks for the notes that cite it and makes due the reminders that
+// wait for it, or keeps it for the machines of a sealed brain. why says why an event is ignored.
+func takeIssue(store *Store, ev linearEvent, log *slog.Logger) (tasks, due int, why string, err error) {
 	if ev.Type != "Issue" || ev.Action == "remove" || ev.Data.Identifier == "" {
-		return 0, strings.TrimSpace(ev.Type + " " + ev.Action), nil
+		return 0, 0, strings.TrimSpace(ev.Type + " " + ev.Action), nil
 	}
 	issue := linear.Issue{Identifier: ev.Data.Identifier, State: ev.Data.State.Name, Type: ev.Data.State.Type, ClosedAt: ev.CreatedAt}
 	for _, at := range []*time.Time{ev.Data.CompletedAt, ev.Data.CanceledAt} {
@@ -423,11 +497,11 @@ func takeIssue(store *Store, ev linearEvent, log *slog.Logger) (tasks int, why s
 		}
 	}
 	if !issue.Closed() {
-		return 0, ev.Data.Identifier + " is not closed", nil
+		return 0, 0, ev.Data.Identifier + " is not closed", nil
 	}
 	sealed, err := store.Sealed()
 	if err != nil {
-		return 0, "", err
+		return 0, due, "", err
 	}
 	if sealed {
 		err = store.keepEvent(event{Issue: &issue}, "linear "+issue.Identifier, "")
@@ -436,12 +510,15 @@ func takeIssue(store *Store, ev linearEvent, log *slog.Logger) (tasks int, why s
 		if notes, err = store.notes(""); err == nil {
 			tasks, err = store.addTasks(event{Issue: &issue}, "linear "+issue.Identifier, notes)
 		}
+		if err == nil {
+			due, err = store.remind(event{Issue: &issue}, "linear "+issue.Identifier, "")
+		}
 	}
 	if err != nil {
-		return 0, "", err
+		return 0, due, "", err
 	}
-	log.Info("linear issue", "issue", issue.Identifier, "state", issue.State, "tasks", tasks)
-	return tasks, "", nil
+	log.Info("linear issue", "issue", issue.Identifier, "state", issue.State, "tasks", tasks, "reminders", due)
+	return tasks, due, "", nil
 }
 
 // keepPush stores what a push to a sealed brain's repo reported, for its machines to apply: the tag or the commit on

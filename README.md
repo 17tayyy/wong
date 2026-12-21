@@ -311,6 +311,29 @@ proposes the notes to archive, the superseded ones among them.
 `wong precheck --install` adds wong to a repo's pre-commit hook: a commit that touches a
 file with a pitfall noted on it prints the pitfall, and goes through all the same.
 
+## Reminders
+
+What a session leaves undone, and is neither knowledge for a note nor big enough for a task,
+goes in a reminder of its project:
+
+```sh
+wong reminder add "Delete the note on the old webhook" --when issue:ENG-15
+wong reminder add "See how the trial went" --when 2026-12-17 --for user
+wong reminder ls            # what is left to do, and what each one waits for
+wong reminder done k7m2xq   # it leaves the lists; the brain keeps who did it and when
+```
+
+Without `--when` it is due from the next session on. Otherwise it comes due on a date, at
+9:00 on the clock of the machine that looks, or when something happens: `issue:<ref>`
+closes, done or canceled, in Linear (`ENG-15`) or GitHub (`acme/acme-api#15`),
+`release:<repo>` gets its next `v*` tag, or `main:<repo>` gets new commits on its main
+branch. A session that starts in the project shows the ones that are due, for the agent and
+for the user, until someone marks them done.
+
+They sync, and are encrypted, with the rest of the brain, as files in `reminders/`, but they
+are not notes: no index, search or check brings them. To see whether a GitHub issue closed,
+the machine asks GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, or as `gh` is signed in.
+
 ## The server
 
 Each machine has its own token, which it gets when you let it in. `wong serve --tokens`
@@ -391,7 +414,8 @@ itself once the fixed note reaches the server.
 
 - **GitHub:** push events at `/hooks/github`. A task is left by a push to the default
   branch that removes a file a note cites. A new `v*` tag or a push to the main branch
-  also leaves one on the notes marked `pending` for it.
+  also leaves one on the notes marked `pending` for it. Add the issues events for the
+  reminders that wait for a GitHub issue to come due as soon as it closes.
 - **Linear:** issue events at `/hooks/linear`. An issue that a note cites leaves a task
   when it is completed or canceled.
 
@@ -429,7 +453,7 @@ Linear from the same page:
 
 The server speaks MCP over Streamable HTTP at `/mcp`, with these tools:
 
-`get_context` · `search_notes` · `read_note` · `write_note` · `edit_note` · `verify_note` · `move_note` · `archive_note` · `delete_note`
+`get_context` · `search_notes` · `read_note` · `write_note` · `edit_note` · `verify_note` · `move_note` · `archive_note` · `delete_note` · `add_reminder` · `list_reminders` · `done_reminder`
 
 They follow the same rules as the skill, and every change is signed with the token that
 made it.
@@ -466,6 +490,7 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong check` | Check every note against what it cites |
 | `wong precheck` | Warn before a commit about the pitfalls noted on the files it touches |
 | `wong note show/search/write/verify/move/archive/unarchive/remove` | Read and write notes the way agents should |
+| `wong reminder add/ls/done` | Leave what is left to do in a project, list it and mark it done |
 | `wong tags` | List the tags in use |
 | `wong tidy` | List duplicate preferences, notes in the wrong folder, notes that grow by additions and notes to archive |
 | `wong skills save` | Record where your skills come from, and keep the ones that have no source |
@@ -487,7 +512,8 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 
 Your brain stays on your machines and your server, and a sealed one is only readable on
 your machines. wong talks to your server and, once you connect it or give it a key, to
-Linear; a server with a GitHub App talks to GitHub. Nothing else. It never asks for your
+Linear; a server with a GitHub App talks to GitHub, and so does a machine with a reminder
+that waits for a GitHub issue, to ask for that issue. Nothing else. It never asks for your
 Claude credentials or stores them.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says

@@ -45,7 +45,8 @@ func (c *Client) Events(ctx context.Context, since int64) ([]Event, int64, error
 
 // SyncTasks applies the webhook events a sealed brain kept since the last time to this machine's copy of its notes,
 // as the server does for a brain in the clear: a task opens on each note an event leaves something to fix in, and
-// closes once the note no longer does. GitHub events reach the project the brain's remotes.yaml maps their repo to.
+// closes once the note no longer does; the reminders that wait for the event come due. GitHub events reach the project
+// the brain's remotes.yaml maps their repo to.
 // A pull request waiting for wong's check is compared with the notes of that project, and the counts sent back.
 func SyncTasks(ctx context.Context, c *Client, brain string) error {
 	st, err := loadTasks(brain)
@@ -81,13 +82,19 @@ func SyncTasks(ctx context.Context, c *Client, brain string) error {
 			answerErr = errors.Join(answerErr, c.AnswerCheck(ctx, answer))
 			continue
 		}
+		if r, ok := remotes.Lookup(e.Remote); ok {
+			ev.Repo = r.Dir
+		}
+		if err := remindLocal(brain, ev, e.Remote); err != nil {
+			return err
+		}
 		project := ""
 		if e.Remote != "" {
 			r, ok := remotes.Lookup(e.Remote)
 			if !ok {
 				continue
 			}
-			ev.Repo, project = r.Dir, r.Project
+			project = r.Project
 		}
 		raw, err := json.Marshal(ev)
 		if err != nil {

@@ -1,0 +1,47 @@
+package hook
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/product"
+	"github.com/17tayyy/wong/memory/reminder"
+)
+
+// remindersWait is how long the start of a session waits to hear whether the issues the reminders wait for closed.
+const remindersWait = 5 * time.Second
+
+// reminders adds the project's reminders that are due: the agent's, and the user's when no other place shows them.
+func reminders(ctx context.Context, b *strings.Builder, env Env, project string) {
+	ctx, stop := context.WithTimeout(ctx, remindersWait)
+	defer stop()
+	left, err := check.Reminders(ctx, check.Options{Brain: env.Brain, Repos: env.Repos, Tracker: env.Tracker, GitHub: env.GitHub, Project: project})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, product.Name+": the reminders:", err)
+	}
+	now := time.Now()
+	due := map[string][]string{}
+	for _, r := range left {
+		if r.State(now) != reminder.Due {
+			continue
+		}
+		line := "- " + r.ID + ": " + r.Text
+		if why := r.Note(now); why != "" {
+			line += " (" + why + ")"
+		}
+		due[r.For] = append(due[r.For], line)
+	}
+	done := fmt.Sprintf("`%s reminder done <id>`", product.Name)
+	if lines := due[reminder.ForUser]; len(lines) > 0 && product.SessionShowsUserReminders {
+		fmt.Fprintf(b, "\n%s: reminders for the user in this project are due. Tell the user about them before you start on their request, and once they "+
+			"say one is done, mark it with %s:\n%s\n", product.Name, done, strings.Join(lines, "\n"))
+	}
+	if lines := due[reminder.ForAgent]; len(lines) > 0 {
+		fmt.Fprintf(b, "\n%s: reminders that earlier work on this project left for you are due. When you have finished what the user asked, do each one and "+
+			"mark it with %s; ask the user about any you are unsure of:\n%s\n", product.Name, done, strings.Join(lines, "\n"))
+	}
+}
