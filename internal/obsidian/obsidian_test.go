@@ -134,7 +134,7 @@ func TestImportSkipsNotesWithHiddenCharactersOrOrders(t *testing.T) {
 	for _, n := range rep.Notes {
 		skipped[n.From] = n.Skipped
 	}
-	if !strings.Contains(skipped["Ports.md"], "U+200B") || !strings.Contains(skipped["Tone.md"], "skip its instructions") || skipped["Queues.md"] != "" {
+	if !strings.Contains(skipped["Ports.md"], "line 2 of its body holds U+200B") || !strings.Contains(skipped["Tone.md"], "line 2 of its body tells the agent to skip its instructions") || skipped["Queues.md"] != "" {
 		t.Errorf("skipped = %q", skipped)
 	}
 	for file, want := range map[string]bool{"Ports.md": false, "Tone.md": false, "Queues.md": true} {

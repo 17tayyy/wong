@@ -3,6 +3,7 @@ package importer
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -121,9 +122,13 @@ func Apply(brain string, sources []Source, rules note.Rules, dryRun bool) (Resul
 		var entries []entry
 		for _, s := range group {
 			for _, path := range s.Notes {
-				n, err := note.Load(path)
+				source, err := os.ReadFile(path)
 				if err != nil {
 					return res, err
+				}
+				n, err := note.Parse(source)
+				if err != nil {
+					return res, fmt.Errorf("%s: %w", path, err)
 				}
 				if n.Kind == "" {
 					n.Kind = note.KindOf(n.ClaudeType())
@@ -146,7 +151,7 @@ func Apply(brain string, sources []Source, rules note.Rules, dryRun bool) (Resul
 					res.Kept++
 					continue
 				}
-				if why := rules.Refuse(data); why != "" {
+				if why := cmp.Or(rules.Refuse(source), rules.Refuse(data)); why != "" {
 					gone[rel] = errors.Is(err, fs.ErrNotExist)
 					res.Refused = append(res.Refused, path+": "+why)
 					continue

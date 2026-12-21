@@ -531,7 +531,7 @@ func TestApplyLeavesOutNotesWithHiddenCharactersOrOrders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Written != 1 || len(res.Refused) != 2 || !strings.Contains(res.Refused[0], "U+200B") || !strings.Contains(res.Refused[1], "skip its instructions") {
+	if res.Written != 1 || len(res.Refused) != 2 || !strings.Contains(res.Refused[0], "ports.md: line 8 holds U+200B") || !strings.Contains(res.Refused[1], "tone.md: line 8 tells the agent to skip its instructions") {
 		t.Errorf("result = %+v", res)
 	}
 	if index := read(t, filepath.Join(f.brain, "me/MEMORY.md")); strings.Contains(index, "ports.md") || strings.Contains(index, "tone.md") || !strings.Contains(index, "uv.md") {
