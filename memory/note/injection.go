@@ -72,6 +72,8 @@ func (p part) at(line int) string {
 		return fmt.Sprintf("line %d", p.line+line-1)
 	case p.field == "body":
 		return fmt.Sprintf("line %d of its body", line)
+	case p.field == "tags" || p.field == "keys" || p.field == "sources":
+		return "one of its " + p.field
 	}
 	return "its " + p.field
 }

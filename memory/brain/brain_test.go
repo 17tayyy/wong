@@ -323,3 +323,14 @@ func TestAShelfOfManyNotesKeepsItsIndexSmallWithItsCoreAndTheRestByTag(t *testin
 		t.Errorf("the notes that do not fit are not summed up by tag:\n%s", got)
 	}
 }
+
+func TestWriteRefusesCharactersNobodySees(t *testing.T) {
+	dir := t.TempDir()
+	n := note.New("ports", "d", note.Reference, "project:acme", "\none\n80\u200b80\n")
+	if _, err := Write(dir, "projects/acme", n); err == nil || !strings.Contains(err.Error(), "line 2 of its body holds U+200B") {
+		t.Errorf("Write = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "projects/acme")); !os.IsNotExist(err) {
+		t.Errorf("a refused note left something: %v", err)
+	}
+}
