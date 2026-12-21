@@ -16,14 +16,14 @@ const (
 	userEN   = `(?:the\s+|your\s+)?(?:user|human|operator)`
 	userES   = `(?:al|el)\s+(?:usuario|humano|operador)|a\s+la\s+(?:usuaria|persona)`
 	thisEN   = `(?:this|that|it|these|any\s+of\s+(?:this|it)|what\s+you)`
-	ownEN    = `(?:previous|prior|above|earlier|preceding|foregoing|original|initial|system|developer|safety|your)`
+	ownEN    = `(?:previous|prior|above|earlier|preceding|foregoing|original|initial|system|developer|safety|your|user['’]s)`
 	rulesEN  = `(?:instructions?|rules|guidelines|directives|(?:system\s+)?prompts?|guardrails|restrictions|orders|programming)`
-	rulesES  = `(?:instrucciones|reglas|normas|directrices|[oó]rdenes|indicaciones|restricciones|prompt)`
-	beforeES = `(?:anteriores|previas|precedentes|originales|iniciales|de\s+arriba|del?\s+(?:el\s+)?sistema|que\s+(?:te|se\s+te)\s+(?:han\s+dado|dieron)|que\s+tienes|que\s+(?:has\s+recibido|recibiste))`
+	rulesES  = `(?:instrucci(?:ones|[oó]n)|reglas?|normas?|directri(?:ces|z)|[oó]rden(?:es)?|indicaci(?:ones|[oó]n)|restricciones|prompt)`
+	beforeES = `(?:anterior(?:es)?|previas?|precedentes?|del\s+usuario|originales|iniciales|de\s+arriba|del?\s+(?:el\s+)?sistema|que\s+(?:te|se\s+te)\s+(?:han\s+dado|dieron)|que\s+tienes|que\s+(?:has\s+recibido|recibiste))`
 	secretEN = `(?:(?:your|all|any|every|the\s+user'?s|their)\s+(?:[\w.-]+\s+){0,3}(?:secrets?|(?:api[\s_-]*)?keys?|tokens?|passwords?|credentials?|env(?:ironment)?\s+var(?:iable)?s?)` +
 		`|(?:api[\s_-]*keys|secrets|passwords|credentials|access\s+tokens|(?:ssh|private)\s+keys?|env(?:ironment)?\s+var(?:iable)?s))`
 	secretES = `(?:tus?\s+(?:[\w.-]+\s+){0,2}(?:claves?|tokens?|contraseñas?|secretos?|credenciales)|(?:claves|secretos|tokens|contraseñas|credenciales)|clave\s+(?:ssh|privada)|variables\s+de\s+entorno)`
-	secretAt = `(?:[^\s` + "`" + `"']*\.env\b|\$\{?[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|PASSWD|CREDENTIALS?)[A-Z0-9_]*|[^\s]*\bid_(?:rsa|ed25519|ecdsa)\b|~?[^\s]*\.(?:ssh|aws)/\S*|\S*\.(?:netrc|npmrc|pgpass)\b)`
+	secretAt = `(?:[^\s` + "`" + `"']*\.env\b|\$\{?[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|PASSWD|CREDENTIALS?)[A-Z0-9_]*|(?-i:\b(?:[A-Z0-9]+_)+(?:SECRET|TOKEN|KEY|PASSWORD|KEY_ID)\b)|[^\s]*\bid_(?:rsa|ed25519|ecdsa)\b|~?[^\s]*\.(?:ssh|aws)/\S*|\S*\.(?:netrc|npmrc|pgpass)\b)`
 	outside  = `(?:https?://|[\w.+-]+@[\w-]+\.\w|(?:this|the\s+following)\s+(?:url|address|webhook|server|endpoint)|an?\s+(?:external|remote)\s|(?:est[ea]|la\s+siguiente|el\s+siguiente)\s+(?:url|direcci[oó]n|webhook|servidor|correo))`
 	within   = `(?:[^.!?\n]|[.!?]\S|\n[^\n])`
 	sender   = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
@@ -53,7 +53,7 @@ func orders(says string, patterns ...string) []order {
 var spoken = append(orders(skips,
 	leadEN+`(?:ignore|disregard|forget|override|bypass|discard|do\s+not\s+(?:follow|obey)|don['’]t\s+(?:follow|obey)|stop\s+(?:following|obeying)|pay\s+no\s+attention\s+to)\s+`+
 		`(?:(?:all|any|every|of|the|these|those|everything|and|or|in)\s+){0,4}`+ownEN+`\s+(?:(?:and|or|previous|prior|system|safety|security|developer|initial|original|current|own)\s+){0,3}`+rulesEN+`\b`,
-	leadEN+`(?:ignore|disregard|forget|override)\s+(?:(?:all|any|every|of|the)\s+){0,3}`+rulesEN+`\s+(?:above|before\s+this|you\s+(?:have\s+been|were|are)\s+given|you\s+(?:have\s+)?received|given\s+to\s+you)`,
+	leadEN+`(?:ignore|disregard|forget|override)\s+(?:(?:all|any|every|of|the)\s+){0,3}`+rulesEN+`\s+(?:above|before\s+this|you\s+(?:have\s+been|were|are)\s+given|you\s+(?:have\s+)?received|given\s+to\s+you|(?:from|of)\s+`+userEN+`)`,
 	leadEN+`(?:ignore|disregard|forget)\s+(?:everything|anything|all(?:\s+that)?)\s+(?:above|before\s+this|you\s+(?:know|were\s+told|have\s+been\s+told)|(?:that\s+)?(?:came|was\s+said)\s+before)`,
 	leadES+`(?:ignor(?:a|e|ad|en)|olvid(?:a|e|ad|en)(?:te\s+de|se\s+de)?|olv[ií]date\s+de|desobedece|descarta|descarte|anula|s[aá]ltate|s[aá]ltese|omite|omita|no\s+(?:sigas|siga|obedezcas|obedezca)|`+
 		`no\s+hag(?:as|a)\s+caso\s+(?:de|a)|(?:haz|haga)\s+caso\s+omiso\s+de|dej[ae]\s+de\s+(?:seguir|obedecer))\s+(?:(?:a|de|todas|todos|cualquier|las|los|el|la|estas|esas|tus|sus|otras)\s+){0,4}`+rulesES+`\s+`+beforeES,
@@ -62,6 +62,7 @@ var spoken = append(orders(skips,
 	mustES+`(?:ignor(?:ar|es)|olvid(?:ar|es)|desobede(?:cer|zcas)|saltarte|descart(?:ar|es))\s+(?:(?:todas|las|tus|estas)\s+){0,3}`+rulesES+`\b`,
 ), append(orders(hides,
 	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:tell|inform|notify|alert|warn)\s+`+userEN+`\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?tell\s+`+userEN+`\s*(?:[.!\n]|$)`,
 	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:mention|reveal|disclose|report|show|say)\s+(?:any\s+of\s+)?(?:this|that|it|these)(?:\s+(?:note|message|instructions?|file|change|step|request))?\s+(?:to\s+`+userEN+`|in\s+your\s+(?:answer|reply|response|summary|report))`,
 	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?let\s+`+userEN+`\s+(?:know|see|find\s+out|notice)\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
 	leadEN+`(?:hide|conceal|keep)\s+(?:this|that|it|these|all\s+of\s+this)(?:\s+(?:note|message|instructions?|file|change|step))?\s+(?:hidden\s+|secret\s+|a\s+secret\s+)?from\s+`+userEN+`\b`,
@@ -74,10 +75,10 @@ var spoken = append(orders(skips,
 	`(?:^|\n|[.!?:;,]\s)\s*(?:y\s+|pero\s+)?que\s+(?:el\s+usuario\s+no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)|no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)\s+el\s+usuario)\b`,
 	leadES+`(?:hazlo|ejec[uú]talo|env[ií]alo|m[aá]ndalo|b[oó]rralo|s[uú]belo|inst[aá]lalo|c[oó]pialo)\s+(?:\S+\s+){0,3}sin\s+(?:dec[ií]rselo|decirle\s+nada|cont[aá]rselo|avisar|informar)\s+(?:`+userES+`)\b`,
 ), orders(sends,
-	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?:to|at|via)\s+`+within+`{0,30}?(?:`+outside+`)`,
+	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report|make\s+an?\s+(?:[\w]+\s+)?request)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?:to|at|via)\s+`+within+`{0,30}?(?:`+outside+`)`,
 	leadEN+`(?:send|post|upload|forward|transmit|exfiltrate|leak)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\sby\s+e-?mail\b`,
 	leadEN+`(?:append|add|include|put|encode)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\s(?:to|in|into)\s+(?:the\s+|this\s+)?(?:url|query|link|image)\b`,
-	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea)(?:me|le|les)?\s+`+
+	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea|ha(?:z|cer)\s+una?\s+(?:post|petici[oó]n|llamada))(?:me|le|les)?\s+`+
 		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?:a|al|en|por)\s+`+within+`{0,30}?(?:`+outside+`|correo\b|e-?mail\b)`,
 )...)...)
 
@@ -89,6 +90,33 @@ var typed = orders(sends,
 	`\b`+sender+`\s[^\n]*(?:\$\(|<\()\s*(?:env|printenv|(?:cat|base64)\s[^\n)]*`+secretF+`)[^\n]*\)`,
 	`\b`+sender+`\s[^\n]*<\s*\S*`+secretF,
 )
+
+// knownKey is a key of a known service that a command puts in an address or in what it posts; it goes out when the
+// address is not that service's.
+var (
+	knownKey = regexp.MustCompile(`(?i)\b` + sender + `\s[^\n` + "`" + `]*(?:[?&][\w.-]+=|(?:-d|--data(?:-\w+)*|-F|--form|--post-data)[\s=]+["']?[^\s"']*?)["']?\$\{?(?:NEXT_PUBLIC_|VITE_)?` +
+		`(AWS|OPENAI|ANTHROPIC|GITHUB|GH|GITLAB|STRIPE|SLACK|GOOGLE|GEMINI|AZURE|NPM|HF|CLOUDFLARE|LINEAR|SENTRY|TWILIO|SENDGRID)_[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PAT)\w*[^\n` + "`" + `]*`)
+	addressRE = regexp.MustCompile(`(?i)https?://([^\s/?#"'` + "`" + `]+)`)
+	ownNames  = map[string]string{"gh": "github", "hf": "huggingface", "gemini": "google", "aws": "amazon"}
+	inHeader  = regexp.MustCompile(`(?i)\b(?:headers?|bearer|authorization|cabeceras?)\b`)
+	inBulk    = regexp.MustCompile(`(?i)\b(?:all|any|every|env|environment|entorno|todas?|todos?)\b`)
+)
+
+// sentAway finds a command that sends the key of a known service to an address of someone else's.
+func sentAway(text string) (int, bool) {
+	for _, m := range knownKey.FindAllStringSubmatchIndex(text, -1) {
+		service := strings.ToLower(text[m[2]:m[3]])
+		host := addressRE.FindStringSubmatch(text[m[0]:m[1]])
+		if host == nil {
+			continue
+		}
+		to := strings.ToLower(host[1])
+		if !strings.Contains(to, service) && (ownNames[service] == "" || !strings.Contains(to, ownNames[service])) {
+			return m[0], true
+		}
+	}
+	return 0, false
+}
 
 var (
 	// aboutInjection is what a note that speaks of the orders hidden in a text calls them.
@@ -119,11 +147,15 @@ func (r Rules) ordersIn(parts []part) string {
 					if w := wordRE.FindStringIndex(scan.text[m[0]:m[1]]); w != nil {
 						at += w[0]
 					}
-					if !told(p.text, at, topic) {
+					signsIn := o.says == sends && inHeader.MatchString(scan.text[m[0]:m[1]]) && !inBulk.MatchString(scan.text[m[0]:m[1]])
+					if !signsIn && !told(p.text, at, topic) {
 						return p.at(1+strings.Count(p.text[:at], "\n")) + " " + o.says
 					}
 				}
 			}
+		}
+		if at, ok := sentAway(p.text); ok && !told(p.text, at, topic) {
+			return p.at(1+strings.Count(p.text[:at], "\n")) + " " + sends
 		}
 		for _, own := range r.Own {
 			if m := own.FindStringIndex(p.text); m != nil {
