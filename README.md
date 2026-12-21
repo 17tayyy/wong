@@ -332,8 +332,9 @@ It runs when an agent writes a note in the brain's folder, in `wong note write`,
 in the dashboard, on import, and on a push: on your machine first, and on the server for
 each file it gets. A refused note that an agent already wrote in the folder stays there,
 and does not leave the machine. A sealed brain is only checked on your machines, since the
-server cannot read it. `wong check` lists the notes already in the brain that would not
-pass, and changes none.
+server cannot read it, and `wong keys seal` waits until the notes the server already holds
+pass. `wong check` lists the notes already in the brain that would not pass, and changes
+none.
 
 `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
 machine and on the server. The first one cannot be turned off.

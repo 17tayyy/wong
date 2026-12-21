@@ -1,6 +1,13 @@
 package remote
 
 import (
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+
 	"github.com/17tayyy/wong/memory"
 	"github.com/17tayyy/wong/memory/note"
 )
@@ -38,6 +45,24 @@ func (s *Store) fit(pushes []Upload) ([]Upload, []Refusal, error) {
 		kept = append(kept, p)
 	}
 	return kept, refused, nil
+}
+
+// Held are the files the server has that a push of all of them from this machine would refuse as they are here, each with why.
+func Held(brain string, st State, rules note.Rules) ([]Refusal, error) {
+	var held []Refusal
+	for _, path := range slices.Sorted(maps.Keys(st.Files)) {
+		data, err := os.ReadFile(filepath.Join(brain, path))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if why := memory.Unfit(path, data, rules); why != "" {
+			held = append(held, Refusal{path, why})
+		}
+	}
+	return held, nil
 }
 
 // unfit refuses to save a note that why says is not to be kept as it is, unless why is "".
