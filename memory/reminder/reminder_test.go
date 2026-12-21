@@ -128,4 +128,10 @@ func TestMergeKeepsWhatEitherSideSaw(t *testing.T) {
 	if got, _ := Parse(r.Path(), one); got.Finished == nil || got.Happened == nil {
 		t.Errorf("merged = %s", one)
 	}
+
+	a, _ = r.Done(BySession("s1"), at("2026-12-12 12:00")).Marshal()
+	one, _ = Merge(r.Path(), a, b)
+	if other, _ := Merge(r.Path(), b, a); string(one) != string(other) {
+		t.Errorf("done by both in the same second, the sides merge apart:\n%s\n%s", one, other)
+	}
 }

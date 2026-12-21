@@ -327,7 +327,7 @@ func (r Reminder) Done(by string, now time.Time) Reminder {
 }
 
 // Merge joins two versions of a reminder's file that changed apart, as on two computers: what either saw happen
-// happened, and what either did is done; when both did, the first one counts.
+// happened, and what either did is done; when both did, the first one counts, whichever side it is on.
 func Merge(p string, a, b []byte) ([]byte, error) {
 	x, err := Parse(p, a)
 	if err != nil {
@@ -337,10 +337,10 @@ func Merge(p string, a, b []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if x.Happened == nil || y.Happened != nil && y.Happened.At.Before(x.Happened.At) {
+	if x.Happened == nil || y.Happened != nil && cmp.Or(y.Happened.At.Compare(x.Happened.At), cmp.Compare(y.Happened.What, x.Happened.What)) < 0 {
 		x.Happened = y.Happened
 	}
-	if x.Finished == nil || y.Finished != nil && y.Finished.At.Before(x.Finished.At) {
+	if x.Finished == nil || y.Finished != nil && cmp.Or(y.Finished.At.Compare(x.Finished.At), cmp.Compare(y.Finished.By, x.Finished.By)) < 0 {
 		x.Finished = y.Finished
 	}
 	return x.Marshal()

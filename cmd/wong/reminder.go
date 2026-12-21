@@ -92,7 +92,7 @@ func newReminderLsCmd(brain *string) *cobra.Command {
 			}
 			left, err := check.Reminders(cmd.Context(), opts)
 			if err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "wong:", err)
+				fmt.Fprintln(cmd.ErrOrStderr(), "wong:", strings.ReplaceAll(err.Error(), "\n", "\nwong: "))
 			}
 			if len(left) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no reminders left to do")

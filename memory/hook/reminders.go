@@ -21,7 +21,8 @@ func reminders(ctx context.Context, b *strings.Builder, env Env, project string)
 	defer stop()
 	left, err := check.Reminders(ctx, check.Options{Brain: env.Brain, Repos: env.Repos, Tracker: env.Tracker, GitHub: env.GitHub, Project: project})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, product.Name+": the reminders:", err)
+		lead := product.Name + ": the reminders: "
+		fmt.Fprintln(os.Stderr, lead+strings.ReplaceAll(err.Error(), "\n", "\n"+lead))
 	}
 	now := time.Now()
 	due := map[string][]string{}

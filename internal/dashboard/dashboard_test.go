@@ -17,10 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/reminder"
 )
 
 type browser struct {
@@ -815,6 +817,20 @@ func TestThisWeek(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the week lacks %q", want)
 		}
+	}
+}
+
+func TestThisWeekLeavesTheRemindersOut(t *testing.T) {
+	store, b := signedIn(t)
+	r, err := reminder.New("Delete the old note", "acme", "", "", reminder.ByUser, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveReminder("codex", r); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := b.get("/week"); !strings.Contains(body, `<p class="tally">3 changes to 3 notes from desktop: 3 new.</p>`) || strings.Contains(body, r.ID) {
+		t.Errorf("the week takes a reminder for a note:\n%s", body)
 	}
 }
 
