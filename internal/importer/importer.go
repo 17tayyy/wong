@@ -59,6 +59,8 @@ type Result struct {
 	Kept      int
 	Conflicts []string
 	Warnings  []string
+	// Refused are the notes left out for what they hold, each with why.
+	Refused []string
 }
 
 // Plan maps every memory folder under projectsDir to a brain target; overrides go by folder or path. unmatched lists
@@ -103,8 +105,8 @@ func Plan(projectsDir, home string, overrides map[string]string) (sources []Sour
 }
 
 // Apply writes notes and merged indexes into brain, updating only what the brain has not changed since the last import
-// and never bringing back a note the brain removed or moved after importing it.
-func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
+// and never bringing back a note the brain removed or moved after importing it, nor one the rules refuse.
+func Apply(brain string, sources []Source, rules note.Rules, dryRun bool) (Result, error) {
 	var res Result
 	imported, err := loadImported(brain)
 	if err != nil {
@@ -138,9 +140,15 @@ func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
 				if gone[rel] {
 					continue
 				}
-				if _, err := os.Stat(filepath.Join(brain, rel)); errors.Is(err, fs.ErrNotExist) && imported[rel] != "" {
+				_, err = os.Stat(filepath.Join(brain, rel))
+				if errors.Is(err, fs.ErrNotExist) && imported[rel] != "" {
 					gone[rel] = true
 					res.Kept++
+					continue
+				}
+				if why := rules.Refuse(data); why != "" {
+					gone[rel] = errors.Is(err, fs.ErrNotExist)
+					res.Refused = append(res.Refused, path+": "+why)
 					continue
 				}
 				if prev, ok := files[rel]; ok {

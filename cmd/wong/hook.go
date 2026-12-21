@@ -63,6 +63,9 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
 				return nil
 			}
+			if env.Rules, err = noteRules(); err != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
+			}
 			switch args[0] {
 			case "pre-tool-use":
 				fmt.Fprint(cmd.OutOrStdout(), hook.FileNotes(in, env))

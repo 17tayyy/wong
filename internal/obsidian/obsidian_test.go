@@ -69,7 +69,7 @@ func TestImport(t *testing.T) {
 	put(t, vault, "shot.png", "png")
 	put(t, vault, ".obsidian/app.json", "{}")
 
-	rep, err := Import(vault, brain, "acme", note.Reference, true)
+	rep, err := Import(vault, brain, "acme", note.Reference, note.Rules{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestImport(t *testing.T) {
 		t.Fatal("a dry run wrote a note")
 	}
 
-	if _, err := Import(vault, brain, "acme", note.Reference, false); err != nil {
+	if _, err := Import(vault, brain, "acme", note.Reference, note.Rules{}, false); err != nil {
 		t.Fatal(err)
 	}
 	daily, err := note.Load(filepath.Join(brain, "projects/acme/daily-plan.md"))
@@ -109,7 +109,7 @@ func TestImport(t *testing.T) {
 	}
 	prefs := t.TempDir()
 	put(t, prefs, "Ship on Fridays.md", "# Never ship on Fridays\nNot after noon either.\n")
-	if _, err := Import(prefs, brain, "acme", note.Preference, false); err != nil {
+	if _, err := Import(prefs, brain, "acme", note.Preference, note.Rules{}, false); err != nil {
 		t.Fatal(err)
 	}
 	if index := read(t, filepath.Join(brain, "projects/acme/MEMORY.md")); !strings.Contains(index, "## Core\n") ||

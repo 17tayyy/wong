@@ -169,7 +169,10 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 			"It refuses a --tag that is a spelling of a tag in use (wong tags lists them), a [[link]]\n" +
 			"that reaches no note, and a note on the same shelf that covers the same subject: update\n" +
 			"that one instead, or pass --distinct when the subject is really different. Afterwards it\n" +
-			"lists the related notes the new one does not link yet.",
+			"lists the related notes the new one does not link yet.\n\n" +
+			"It also refuses a note with characters nobody sees, or with text that orders the agent to\n" +
+			"skip its instructions, hide something from the user or send secrets out; config.yaml sets\n" +
+			"the second check.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			k, err := note.ParseKind(kind)
@@ -200,6 +203,13 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 			}
 			n := note.New(name, description, k, scope, "\n"+strings.TrimSpace(string(body))+"\n")
 			n.Sources, n.Pending, n.AppliesTo, n.Supersedes = sources, pending, appliesTo, supersedes
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
+			if why := rules.RefuseNote(n); why != "" {
+				return fmt.Errorf("the note was not written: %s", why)
+			}
 			g, err := graph.Load(*brainDir)
 			if err != nil {
 				return err
@@ -382,7 +392,11 @@ func checkOptions(ctx context.Context, brainDir string, warn io.Writer) (check.O
 	if err != nil {
 		return check.Options{}, err
 	}
-	opts := check.Options{Brain: brainDir, Repos: reg}
+	rules, err := noteRules()
+	if err != nil {
+		return check.Options{}, err
+	}
+	opts := check.Options{Brain: brainDir, Repos: reg, Rules: rules}
 	if c := linearClient(ctx, brainDir, warn); c != nil {
 		opts.Tracker = c
 	}

@@ -55,7 +55,11 @@ func newObsidianCmd(brainDir *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rep, err := obsidian.Import(args[0], *brainDir, to, k, dryRun)
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
+			rep, err := obsidian.Import(args[0], *brainDir, to, k, rules, dryRun)
 			if err != nil {
 				return err
 			}

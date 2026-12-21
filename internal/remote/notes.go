@@ -26,6 +26,7 @@ var (
 	ErrChanged = errors.New("changed meanwhile")
 	ErrSimilar = errors.New("similar note exists")
 	ErrSecret  = errors.New("holds a secret")
+	ErrUnfit   = errors.New("holds hidden characters or orders to the agent")
 )
 
 const keepSecretsOut = "Take it out: secrets do not belong in the brain, which the server and every machine keep."
@@ -326,6 +327,9 @@ func (s *Store) CreateNote(machine, to string, n *note.Note, checks Checks) (str
 			return "", "", err
 		}
 	}
+	if err := unfit(s.rules.RefuseNote(n)); err != nil {
+		return "", "", err
+	}
 	data, err := n.Marshal()
 	if err != nil {
 		return "", "", err
@@ -372,6 +376,9 @@ func (s *Store) EditNote(machine, ref, base string, data []byte, checks Checks) 
 	if found := secrets.Scan(data); checks.Secrets && len(found) > 0 {
 		return "", refuse(ErrSecret, "%s did not save: it would hold what looks like a secret, at %s of the file. %s", p, secrets.List(found), keepSecretsOut)
 	}
+	if err := unfit(s.rules.Refuse(data)); err != nil {
+		return "", err
+	}
 	before, err := note.Parse(b.Files[p].Content)
 	if err != nil {
 		before = &note.Note{Body: string(b.Files[p].Content)}
@@ -397,6 +404,9 @@ func (s *Store) SetDescription(machine, ref, base, description string) (string, 
 		return "", err
 	}
 	n.Description = description
+	if err := unfit(s.rules.RefuseNote(n)); err != nil {
+		return "", err
+	}
 	data, err := n.Marshal()
 	if err != nil {
 		return "", err
@@ -458,6 +468,9 @@ func (s *Store) RenameNote(machine, ref, name string) (string, string, error) {
 	}
 	n.Name, n.Description, n.Body = name, relink(n.Description), relink(n.Body)
 	n.Alias(stem)
+	if err := unfit(s.rules.RefuseNote(n)); err != nil {
+		return "", "", err
+	}
 	data, err := n.Marshal()
 	if err != nil {
 		return "", "", err
@@ -612,6 +625,9 @@ func (s *Store) VerifyNote(machine, ref string, sources []string) (string, error
 		if !slices.Contains(n.Sources, src) {
 			n.Sources = append(n.Sources, src)
 		}
+	}
+	if err := unfit(s.rules.RefuseNote(n)); err != nil {
+		return "", err
 	}
 	n.Verified, _ = time.Parse(time.DateOnly, time.Now().Format(time.DateOnly))
 	data, err := n.Marshal()

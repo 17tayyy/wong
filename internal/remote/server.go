@@ -36,8 +36,9 @@ type historyRequest struct {
 }
 
 type pushResponse struct {
-	Accepted  []string `json:"accepted"`
-	Conflicts []Change `json:"conflicts"`
+	Accepted  []string  `json:"accepted"`
+	Conflicts []Change  `json:"conflicts"`
+	Refused   []Refusal `json:"refused,omitempty"`
 }
 
 type tasksResponse struct {
@@ -129,7 +130,13 @@ func Handler(brains Brains, log *slog.Logger, hooks Webhooks) http.Handler {
 			http.Error(w, "invalid request: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		accepted, conflicts, err := s.Store.Apply(s.Machine, req.Changes)
+		fit, refused, err := s.Store.fit(req.Changes)
+		if err != nil {
+			log.Error("push", "err", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		accepted, conflicts, err := s.Store.Apply(s.Machine, fit)
 		if err != nil {
 			if errors.Is(err, ErrBadPush) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -151,8 +158,8 @@ func Handler(brains Brains, log *slog.Logger, hooks Webhooks) http.Handler {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		log.Info("push", "machine", s.Who(), "accepted", len(accepted), "conflicts", len(conflicts))
-		writeJSON(w, pushResponse{Accepted: accepted, Conflicts: conflicts})
+		log.Info("push", "machine", s.Who(), "accepted", len(accepted), "conflicts", len(conflicts), "refused", len(refused))
+		writeJSON(w, pushResponse{Accepted: accepted, Conflicts: conflicts, Refused: refused})
 	}))
 	mux.HandleFunc("GET /api/standing", metered(func(w http.ResponseWriter, _ *http.Request, s Session) {
 		st, err := s.Store.Standing()

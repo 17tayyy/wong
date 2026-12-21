@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	_ "github.com/17tayyy/wong/internal/identity"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 // Brains is where a server keeps its brains: one Store, or a Folder with one per account.
@@ -65,6 +66,7 @@ type Folder struct {
 	mu     sync.Mutex
 	open   map[string]*Store
 	limits Limits
+	rules  note.Rules
 	cloud  *CloudAIs
 	links  *Links
 }
@@ -139,7 +141,7 @@ func (f *Folder) brain(id string, create bool) (*Store, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	s.id, s.limits, s.cloud = id, f.limits, f.cloud
+	s.id, s.limits, s.rules, s.cloud = id, f.limits, f.rules, f.cloud
 	f.open[id] = s
 	return s, missing, nil
 }
