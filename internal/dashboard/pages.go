@@ -686,6 +686,9 @@ func (d *Dashboard) save(w http.ResponseWriter, r *http.Request, machine string)
 	case errors.As(err, &ne) && ne.Kind == remote.ErrChanged:
 		retry("This note changed since you opened it. Your text is below: copy what you need, open the note again and redo the edit there.")
 		return
+	case errors.As(err, &ne) && ne.Kind == remote.ErrUnfit && wantsJSON(r):
+		jsonError(w, http.StatusUnprocessableEntity, ne.Msg)
+		return
 	case errors.As(err, &ne):
 		retry(ne.Msg)
 		return

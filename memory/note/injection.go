@@ -250,7 +250,7 @@ func runeName(r rune) string {
 
 const (
 	hiddenFix = ", which nobody sees and can carry an order: take it out"
-	ordersFix = ": tell the user so, with this reason, and leave it out; if the note only tells of such a text, put the text between quotation marks or as code"
+	ordersFix = ": leave it out, or, if the note only tells of such a text, put the text between quotation marks or as code"
 )
 
 // Refuse says why a note's file is not to be kept as it is, and what to do about it, or "" when it can be.

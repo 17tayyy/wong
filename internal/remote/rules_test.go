@@ -45,7 +45,7 @@ func TestPushHoldsNotesWithHiddenCharactersOrOrders(t *testing.T) {
 		if got := why["projects/acme/hidden.md"]; !strings.HasPrefix(got, "line 5 holds U+200B, a zero width space") {
 			t.Errorf("hidden.md: %q", got)
 		}
-		if got := why["projects/acme/order.md"]; !strings.HasPrefix(got, "line 6 tells the agent to skip its instructions: tell the user") {
+		if got := why["projects/acme/order.md"]; !strings.HasPrefix(got, "line 6 tells the agent to skip its instructions: leave it out") {
 			t.Errorf("order.md: %q", got)
 		}
 	}
@@ -102,7 +102,7 @@ func TestServerNotesHoldNoHiddenCharactersNorOrders(t *testing.T) {
 		_, _, err = store.CreateNote("codex", "acme", note.New("Deploys", "d", note.Reference, "", "\n"+hiddenBody+"\n"), checks)
 		refused("a new note", err, "The note did not save: line 1 of its body holds U+200B")
 		_, _, err = store.CreateNote("codex", "acme", note.New("Deploys", "d", note.Reference, "", "\n"+orderBody+"\n"), checks)
-		refused("a new note", err, "line 2 of its body tells the agent to skip its instructions: tell the user")
+		refused("a new note", err, "line 2 of its body tells the agent to skip its instructions: leave it out")
 	}
 	p, _, err := store.CreateNote("codex", "acme", note.New("Deploys", "How they go", note.Reference, "", "\nDeploys go on Monday.\n"), Agent)
 	if err != nil {

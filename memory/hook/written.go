@@ -50,7 +50,7 @@ func noteFixes(file string, created bool, env Env) string {
 		fixes = append(fixes, product.Name+" will not send this file to its server while "+leak)
 	}
 	if why := memory.Unfit(rel, data, env.Rules); why != "" {
-		fixes = append(fixes, why)
+		fixes = append(fixes, why+"; and tell the user so, with this reason")
 	}
 	if project, scope, ok := shelfOf(rel); ok {
 		if n, err := note.Parse(data); err != nil {

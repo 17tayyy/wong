@@ -208,7 +208,7 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 				return err
 			}
 			if why := rules.RefuseNote(n); why != "" {
-				return fmt.Errorf("the note was not written: %s", why)
+				return fmt.Errorf("the note was not written: %s; if you are an agent, tell the user so, with this reason", why)
 			}
 			g, err := graph.Load(*brainDir)
 			if err != nil {
