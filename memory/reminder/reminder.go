@@ -62,9 +62,10 @@ type Reminder struct {
 	When string `yaml:"when,omitempty"`
 	// At is, for a date, its hour where the user is, as In sets it; without it, it is the hour of whoever looks.
 	At *time.Time `yaml:"at,omitempty"`
-	// Seen is, if it was known when the reminder was made, the newest version tag of the repo for release:<repo>, and
-	// the last commit of its main branch for main:<repo>.
-	Seen    string    `yaml:"seen,omitempty"`
+	// Seen is what the repo already had when the reminder was made, if it was known: for release:<repo>, the newest
+	// version tag of the clone it was made in and those its remote had and the clone lacked; for main:<repo>, the last
+	// commit of its main branch.
+	Seen    []string  `yaml:"seen,omitempty"`
 	By      string    `yaml:"by"`
 	Created time.Time `yaml:"created"`
 	// Happened is what set its trigger off; a date needs none.

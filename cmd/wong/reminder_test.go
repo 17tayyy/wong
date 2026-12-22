@@ -25,7 +25,7 @@ func TestReminder(t *testing.T) {
 		t.Errorf("a trigger nobody understands passed: %q", out)
 	}
 
-	dated, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "See how it went", "--project", "other", "--when", "2099-12-17")
+	dated, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "See how it went", "--project", "acme", "--when", "2099-12-17")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,5 +55,35 @@ func TestReminder(t *testing.T) {
 	}
 	if _, err := runWithInput(t, "", "--brain", brain, "reminder", "done", id); err == nil {
 		t.Error("it was done twice")
+	}
+}
+
+func TestReminderOfAProjectThatIsNotThere(t *testing.T) {
+	brain := noteEnv(t)
+	home := filepath.Dir(brain)
+	for path, content := range map[string]string{
+		filepath.Join(home, ".config", "wong", "repos.yaml"): "linked: [~/code/linked-api]\n",
+		filepath.Join(brain, "remotes.yaml"):                 "acme/mapped-api:\n  project: mapped\n  dir: mapped-api\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"acmee", "me"} {
+		_, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "x", "--project", id)
+		if err == nil || !strings.Contains(err.Error(), `there is no project "`+id+`" in the brain; the projects are: acme, linked, mapped`) {
+			t.Errorf("--project %s = %v", id, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(brain, "reminders", "*")); len(left) != 0 {
+		t.Errorf("it left %v", left)
+	}
+	for _, id := range []string{"acme", "linked", "mapped"} {
+		if out, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "x", "--project", id); err != nil || !strings.Contains(out, " in "+id+", ") {
+			t.Errorf("--project %s = %q, %v", id, out, err)
+		}
 	}
 }

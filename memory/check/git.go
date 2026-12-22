@@ -1,6 +1,7 @@
 package check
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -183,4 +184,41 @@ func git(dir, stdin string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s in %s: %s", args[0], dir, strings.TrimSpace(string(exit.Stderr)))
 	}
 	return string(out), err
+}
+
+// remoteWait is how long a repo's remote has to answer.
+const remoteWait = 5 * time.Second
+
+// originRefs are the refs of the repo's origin that match the patterns, by name, with the commit or tag each is at now;
+// none when it has no origin. It never asks the user for a password.
+func (r *repo) originRefs(ctx context.Context, patterns ...string) (map[string]string, error) {
+	if _, err := git(r.dir, "", "remote", "get-url", "origin"); err != nil {
+		return nil, nil
+	}
+	ctx, stop := context.WithTimeout(ctx, remoteWait)
+	defer stop()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.dir, "ls-remote", "origin"}, patterns...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	if _, err := git(r.dir, "", "config", "core.sshCommand"); err != nil && os.Getenv("GIT_SSH_COMMAND")+os.Getenv("GIT_SSH") == "" {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+	}
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return nil, errors.New("it took too long to answer")
+	case errors.As(err, &exit):
+		why, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+		return nil, errors.New(strings.TrimSpace(why))
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		return nil, err
+	}
+	refs := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if sha, ref, ok := strings.Cut(line, "\t"); ok {
+			refs[ref] = sha
+		}
+	}
+	return refs, nil
 }

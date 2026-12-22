@@ -45,6 +45,8 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 		found, err := from.reader.Issues(ctx, refs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the %s issues the reminders wait for: %w", from.name, err))
+		} else if gone := slices.DeleteFunc(refs, func(ref string) bool { _, ok := found[ref]; return ok }); len(gone) > 0 {
+			errs = append(errs, fmt.Errorf("the %s issues the reminders wait for: %s not found", from.name, strings.Join(gone, ", ")))
 		}
 		maps.Copy(issues, found)
 	}
@@ -110,33 +112,28 @@ func happened(r reminder.Reminder, what string, when time.Time) reminder.Reminde
 	return r
 }
 
-// Seen is how the repo a reminder waits for stands now on this computer, for the reminder to know what comes after it:
-// the newest v* tag for a release: trigger, NoRelease when it has none yet, and the last commit of its main branch for
-// a main: one, as the clone that is furthest ahead has it; "" for any other trigger, or when no repo of this computer is
-// that one.
-func Seen(all map[string][]string, when string) string {
+// Seen is what the repo a reminder waits for has now, for the reminder to know what comes after it, as Reminder.Seen
+// keeps it: this computer's clone that is furthest ahead says it, and its remote, which may be ahead of the clone. The
+// error says why the remote was not heard, and comes with what the clone has. It is nothing for any other trigger, or
+// when no repo of this computer is that one.
+func Seen(ctx context.Context, all map[string][]string, when string) ([]string, error) {
 	t, err := reminder.ParseTrigger(when)
 	if err != nil || t.Kind != reminder.Release && t.Kind != reminder.Main {
-		return ""
+		return nil, nil
 	}
-	seen, latest := "", time.Time{}
+	var ahead *checkout
 	for _, c := range openCheckouts(all) {
-		switch {
-		case !t.Of(c.name(), c.full):
-		case t.Kind == reminder.Main:
-			if c.head.when.After(latest) {
-				seen, latest = c.head.full, c.head.when
-			}
-		case len(c.releases) == 0:
-			seen = cmp.Or(seen, NoRelease)
-		case c.releases[0].when.After(latest):
-			seen, latest = c.releases[0].name, c.releases[0].when
+		if t.Of(c.name(), c.full) && (ahead == nil || c.last(t.Kind).After(ahead.last(t.Kind))) {
+			ahead = &c
 		}
 	}
-	return seen
+	if ahead == nil {
+		return nil, nil
+	}
+	return ahead.seen(ctx, t.Kind)
 }
 
-// NoRelease is the latest release of a repo that has none.
+// NoRelease is the latest release of a clone that has none.
 const NoRelease = "none"
 
 // checkout is a repo of this computer with its GitHub name, if it has one, its last push and its releases, the newest
@@ -155,6 +152,48 @@ type release struct {
 }
 
 func (c checkout) name() string { return filepath.Base(c.dir) }
+
+// last is when the clone's last release or push was, by the kind of the trigger that waits for the next one.
+func (c checkout) last(kind string) time.Time {
+	switch {
+	case kind == reminder.Main:
+		return c.head.when
+	case len(c.releases) > 0:
+		return c.releases[0].when
+	}
+	return time.Time{}
+}
+
+func (c checkout) seen(ctx context.Context, kind string) ([]string, error) {
+	there, err := c.originRefs(ctx, "HEAD", "refs/heads/"+c.head.branch, "refs/tags/v*")
+	if err != nil {
+		err = fmt.Errorf("the remote of %s did not say what it already has: %w", c.name(), err)
+	}
+	if kind == reminder.Main {
+		tip := there["refs/heads/"+c.head.branch]
+		if c.head.branch == "" {
+			tip = there["HEAD"]
+		}
+		if tip = cmp.Or(tip, c.head.full); tip == "" {
+			return nil, err
+		}
+		return []string{tip}, err
+	}
+	seen := []string{NoRelease}
+	if len(c.releases) > 0 {
+		seen[0] = c.releases[0].name
+	}
+	for _, ref := range slices.Sorted(maps.Keys(there)) {
+		if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok && !strings.HasSuffix(tag, "^{}") && !c.has(tag) {
+			seen = append(seen, tag)
+		}
+	}
+	return seen, err
+}
+
+func (c checkout) has(tag string) bool {
+	return slices.ContainsFunc(c.releases, func(r release) bool { return r.name == tag })
+}
 
 func openCheckouts(all map[string][]string) []checkout {
 	var out []checkout
@@ -195,8 +234,8 @@ func releases(dir string) []release {
 }
 
 // released is the reminder once this clone has a release from after it was made. A lightweight tag carries its commit's
-// date, which may be from before the reminder: it is new when it comes after the one the reminder was made with, which
-// a clone that is behind does not have.
+// date, which may be from before the reminder: it is new when it is none of those the repo had then, in a clone that is
+// not behind the one the reminder was made in.
 func (c checkout) released(r reminder.Reminder) (reminder.Reminder, bool) {
 	if len(c.releases) == 0 {
 		return r, false
@@ -205,7 +244,7 @@ func (c checkout) released(r reminder.Reminder) (reminder.Reminder, bool) {
 	if last.annotated || last.when.After(r.Created) {
 		return ReleaseReminder(r, c.name(), c.full, last.name, "", last.when)
 	}
-	if r.Seen != NoRelease && slices.IndexFunc(c.releases, func(o release) bool { return o.name == r.Seen }) <= 0 {
+	if len(r.Seen) == 0 || slices.Contains(r.Seen, last.name) || r.Seen[0] != NoRelease && !c.has(r.Seen[0]) {
 		return r, false
 	}
 	now := time.Now()
@@ -218,13 +257,13 @@ func (c checkout) pushed(r reminder.Reminder) (reminder.Reminder, bool) {
 	if c.head.full == "" {
 		return r, false
 	}
-	if now, ok := MainReminder(r, c.name(), c.full, c.head.branch, c.head.sha, "", c.head.when); ok || r.Seen == "" || r.Seen == c.head.full {
+	if now, ok := MainReminder(r, c.name(), c.full, c.head.branch, c.head.sha, "", c.head.when); ok || len(r.Seen) != 1 || r.Seen[0] == c.head.full {
 		return now, ok
 	}
-	if commitRE.FindString(r.Seen) != r.Seen {
+	if commitRE.FindString(r.Seen[0]) != r.Seen[0] {
 		return r, false
 	}
-	if _, err := git(c.dir, "", "merge-base", "--is-ancestor", r.Seen, c.head.full); err != nil {
+	if _, err := git(c.dir, "", "merge-base", "--is-ancestor", r.Seen[0], c.head.full); err != nil {
 		return r, false
 	}
 	now := time.Now()

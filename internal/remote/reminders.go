@@ -23,15 +23,16 @@ func (e event) remind(r reminder.Reminder, full string) (reminder.Reminder, bool
 	return r, false
 }
 
-// remindLocal applies an event to the reminders of the brain on this machine, and keeps those it made due.
-func remindLocal(brain string, ev event, full string) error {
-	left, err := reminder.Load(brain, "")
-	for _, r := range left {
+// remindLocal applies an event to left, the reminders of the brain on this machine, and keeps those it made due.
+func remindLocal(brain string, left []reminder.Reminder, ev event, full string) error {
+	var errs error
+	for i, r := range left {
 		if now, ok := ev.remind(r, full); ok {
-			err = errors.Join(err, reminder.Save(brain, now))
+			left[i] = now
+			errs = errors.Join(errs, reminder.Save(brain, now))
 		}
 	}
-	return err
+	return errs
 }
 
 // Reminders returns the reminders left to do of a project, or of every one when project is "".

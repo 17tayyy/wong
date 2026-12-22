@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,8 +159,9 @@ func TestWebhooksMakeRemindersDue(t *testing.T) {
 	}
 }
 
-func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
-	ctx := context.Background()
+// sealedSetup is a server with webhooks and a machine that sealed its brain, with acme/acme-api in the project acme.
+func sealedSetup(t *testing.T) (*Store, string, machine) {
+	t.Helper()
 	store, err := Open(filepath.Join(t.TempDir(), "wong.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -174,10 +177,15 @@ func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
 	desktop.client.Device = newDevice(t)
 	key, _ := seal.NewKey()
 	recovery, _ := seal.RecoveryDevice(seal.NewRecovery())
-	if err := desktop.client.StartSeal(ctx, desktop.client.Device, recovery, key, 0); err != nil {
+	if err := desktop.client.StartSeal(context.Background(), desktop.client.Device, recovery, key, 0); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(desktop.brain, "remotes.yaml"), "acme/acme-api:\n  project: acme\n  dir: acme-api\n")
+	return store, srv.URL, desktop
+}
+
+func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
+	store, url, desktop := sealedSetup(t)
 	want, other := waiting(t, desktop)
 	push(t, desktop)
 	for path, content := range serverFiles(t, store) {
@@ -186,9 +194,9 @@ func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
 		}
 	}
 
-	happen(t, srv.URL)
+	happen(t, url)
 
-	if _, err := OpenTasks(ctx, desktop.client, desktop.brain, "acme"); err != nil {
+	if _, err := OpenTasks(context.Background(), desktop.client, desktop.brain, "acme"); err != nil {
 		t.Fatal(err)
 	}
 	got := left(t, desktop.brain)
@@ -199,5 +207,38 @@ func TestASealedBrainsMachinesMakeItsRemindersDue(t *testing.T) {
 	}
 	if r := got[other.ID]; r.State(time.Now()) != reminder.Open {
 		t.Errorf("another repo's release made %s due", r.When)
+	}
+}
+
+func TestAReminderNobodyCanReadStopsNoneOfTheEventsOfASealedBrain(t *testing.T) {
+	ctx := context.Background()
+	_, url, desktop := sealedSetup(t)
+	writeAt(t, filepath.Join(desktop.brain, "projects/acme/deploy.md"), "---\nname: deploy\ndescription: d\n---\nThe deploy waits for ENG-15, still open.\n", "2026-10-01")
+	good := leave(t, desktop, "issue:ENG-15")
+	push(t, desktop)
+	broken := filepath.Join(desktop.brain, reminder.Dir, "br0ken.yaml")
+	write(t, broken, "text: [\n")
+
+	happen(t, url)
+
+	tasks, err := OpenTasks(ctx, desktop.client, desktop.brain, "acme")
+	if err == nil || strings.Count(err.Error(), "reminders/br0ken.yaml") != 1 {
+		t.Errorf("err = %v, want the broken file once", err)
+	}
+	if len(tasks) != 1 || tasks[0].Note != "projects/acme/deploy.md" || tasks[0].Ref != "ENG-15" {
+		t.Errorf("tasks = %+v", tasks)
+	}
+	if data, _ := os.ReadFile(filepath.Join(desktop.brain, good.Path())); !strings.Contains(string(data), "ENG-15 was completed on 2026-10-20 (Done)") {
+		t.Errorf("the reminder that can be read = %s", data)
+	}
+	st, err := loadTasks(desktop.brain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if events, _, err := desktop.client.Events(ctx, st.Cursor); err != nil || len(events) != 0 {
+		t.Errorf("events left to apply = %+v, %v", events, err)
+	}
+	if again, err := OpenTasks(ctx, desktop.client, desktop.brain, "acme"); err != nil || len(again) != 1 {
+		t.Errorf("the next time = %+v, %v", again, err)
 	}
 }

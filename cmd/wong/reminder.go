@@ -3,7 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -48,17 +51,21 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if project == "" {
+			if project = strings.TrimSpace(project); project == "" {
 				if project = projectHere(reg); project == "" {
 					return errors.New("this folder is in no project of the brain: say which with --project")
 				}
+			} else if known := projectIDs(*brain, reg); !slices.Contains(known, project) {
+				return fmt.Errorf("there is no project %q in the brain; the projects are: %s", project, strings.Join(known, ", "))
 			}
 			r, err := reminder.New(strings.Join(args, " "), project, who, when, signer(session), time.Now())
 			if err != nil {
 				return err
 			}
 			r = r.In(time.Local)
-			r.Seen = check.Seen(reg, r.When)
+			if r.Seen, err = check.Seen(cmd.Context(), reg, r.When); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "wong: %v; the reminder goes by the last fetch here\n", err)
+			}
 			if err := reminder.Save(*brain, r); err != nil {
 				return err
 			}
@@ -157,6 +164,25 @@ func registry() (repos.Registry, error) {
 		return nil, err
 	}
 	return repos.Load(path)
+}
+
+// projectIDs are the projects the brain has notes or repos of, and those this machine's repos are linked to.
+func projectIDs(brain string, reg repos.Registry) []string {
+	ids := slices.Collect(maps.Keys(reg))
+	folders, _ := filepath.Glob(filepath.Join(brain, "projects", "*"))
+	for _, f := range folders {
+		if info, err := os.Stat(f); err == nil && info.IsDir() {
+			ids = append(ids, filepath.Base(f))
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(brain, repos.RemotesFile)); err == nil {
+		remotes, _ := repos.ParseRemotes(data)
+		for _, r := range remotes {
+			ids = append(ids, r.Project)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // projectHere is the project of the repo the command runs in, or "" when it is in none.

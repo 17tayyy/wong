@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/reminder"
 	"github.com/17tayyy/wong/memory/repos"
 )
 
@@ -47,7 +48,8 @@ func (c *Client) Events(ctx context.Context, since int64) ([]Event, int64, error
 // as the server does for a brain in the clear: a task opens on each note an event leaves something to fix in, and
 // closes once the note no longer does; the reminders that wait for the event come due. GitHub events reach the project
 // the brain's remotes.yaml maps their repo to.
-// A pull request waiting for wong's check is compared with the notes of that project, and the counts sent back.
+// A pull request waiting for wong's check is compared with the notes of that project, and the counts sent back. The
+// error may say what went wrong with one of them, such as a reminder that does not parse, with the rest applied and kept.
 func SyncTasks(ctx context.Context, c *Client, brain string) error {
 	st, err := loadTasks(brain)
 	if err != nil {
@@ -67,7 +69,11 @@ func SyncTasks(ctx context.Context, c *Client, brain string) error {
 			return err
 		}
 	}
-	var answerErr error
+	var left []reminder.Reminder
+	var errs error
+	if len(events) > 0 {
+		left, errs = reminder.Load(brain, "")
+	}
 	for _, e := range events {
 		var ev event
 		if err := json.Unmarshal(e.Event, &ev); err != nil {
@@ -79,15 +85,13 @@ func SyncTasks(ctx context.Context, c *Client, brain string) error {
 				answer = prReport(projectNotes(notes, r.Project), r.Dir, ev.PR.Files)
 			}
 			answer.Check = ev.PR.Check
-			answerErr = errors.Join(answerErr, c.AnswerCheck(ctx, answer))
+			errs = errors.Join(errs, c.AnswerCheck(ctx, answer))
 			continue
 		}
 		if r, ok := remotes.Lookup(e.Remote); ok {
 			ev.Repo = r.Dir
 		}
-		if err := remindLocal(brain, ev, e.Remote); err != nil {
-			return err
-		}
+		errs = errors.Join(errs, remindLocal(brain, left, ev, e.Remote))
 		project := ""
 		if e.Remote != "" {
 			r, ok := remotes.Lookup(e.Remote)
@@ -127,7 +131,7 @@ func SyncTasks(ctx context.Context, c *Client, brain string) error {
 		}
 	}
 	st.Tasks, st.Cursor = kept, cursor
-	return errors.Join(st.save(brain), answerErr)
+	return errors.Join(st.save(brain), errs)
 }
 
 func projectNotes(notes []check.Note, project string) []check.Note {
@@ -141,8 +145,8 @@ func projectNotes(notes []check.Note, project string) []check.Note {
 }
 
 // OpenTasks returns the open tasks of a project, "me" for the global notes: the server's, or for a sealed brain the
-// ones this machine keeps, after applying the events it had not fetched yet. On the way it takes into the brain what
-// the server holds for this machine, such as Linear's token.
+// ones this machine keeps, after applying the events it had not fetched yet; when that fails, they come with the error.
+// On the way it takes into the brain what the server holds for this machine, such as Linear's token.
 func OpenTasks(ctx context.Context, c *Client, brain, project string) ([]Task, error) {
 	if err := c.Unlock(ctx); err != nil {
 		return nil, err
@@ -155,11 +159,9 @@ func OpenTasks(ctx context.Context, c *Client, brain, project string) ([]Task, e
 		tasks, err := c.Tasks(ctx, project)
 		return tasks, errors.Join(err, handoffErr)
 	}
-	if err := SyncTasks(ctx, c, brain); err != nil {
-		return nil, errors.Join(err, handoffErr)
-	}
+	syncErr := SyncTasks(ctx, c, brain)
 	tasks, err := LocalTasks(brain, project)
-	return tasks, errors.Join(err, handoffErr)
+	return tasks, errors.Join(syncErr, err, handoffErr)
 }
 
 // MirrorTasks copies the open tasks this machine keeps for a sealed brain into store, the server of its decrypted copy

@@ -1,9 +1,11 @@
 package check
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,13 +27,29 @@ func (i issuesByRef) Issues(_ context.Context, refs []string) (map[string]Issue,
 	return out, nil
 }
 
+// clone is another clone of the fixture's repo, as its remote is now.
+func (f fixture) clone(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "acme-api")
+	run(t, filepath.Dir(f.brain), "clone", "-q", "-b", "main", "origin.git", dir)
+	return dir
+}
+
 func remind(t *testing.T, f fixture, when, created string) reminder.Reminder {
+	t.Helper()
+	return remindIn(t, f, f.repo, when, created)
+}
+
+// remindIn leaves a reminder on a computer whose clone of the repo is in dir.
+func remindIn(t *testing.T, f fixture, dir, when, created string) reminder.Reminder {
 	t.Helper()
 	r, err := reminder.New("Do what "+when+" leaves", "acme", "", when, reminder.ByUser, date(created))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Seen = Seen(f.options(nil).Repos, when)
+	if r.Seen, err = Seen(context.Background(), map[string][]string{"acme": {dir}}, when); err != nil {
+		t.Fatal(err)
+	}
 	if err := reminder.Save(f.brain, r); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +106,7 @@ func TestTheNextReleaseMakesItsReminderDue(t *testing.T) {
 	f := newFixture(t)
 	run(t, f.repo, "tag", "v1.0.0", f.initial)
 	r := remind(t, f, "release:acme-api", "2026-12-01")
-	if state, _ := stateOf(t, f.options(nil), r.ID); r.Seen != "v1.0.0" || state != reminder.Open {
+	if state, _ := stateOf(t, f.options(nil), r.ID); !slices.Equal(r.Seen, []string{"v1.0.0"}) || state != reminder.Open {
 		t.Fatalf("before the release: %s, seen %q", state, r.Seen)
 	}
 
@@ -131,7 +149,7 @@ func TestAPushToMainMakesItsReminderDue(t *testing.T) {
 func TestAPushOfACommitOlderThanTheReminderMakesItDue(t *testing.T) {
 	f := newFixture(t)
 	r := remind(t, f, "main:acme-api", "2026-12-01")
-	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Open || r.Seen != run(t, f.repo, "rev-parse", "origin/main") {
+	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Open || !slices.Equal(r.Seen, []string{run(t, f.repo, "rev-parse", "origin/main")}) {
 		t.Fatalf("before the push: %s, %q, seen %q", state, why, r.Seen)
 	}
 
@@ -146,12 +164,11 @@ func TestACloneThatIsBehindMakesNoReminderDue(t *testing.T) {
 	f := newFixture(t)
 	run(t, f.repo, "tag", "v1.1.0", f.initial)
 	run(t, f.repo, "push", "-q", "origin", "v1.1.0")
-	behind := filepath.Join(t.TempDir(), "acme-api")
-	run(t, f.brain[:len(f.brain)-len("brain")], "clone", "-q", "-b", "main", "origin.git", behind)
+	behind := f.clone(t)
 	run(t, f.repo, "tag", "v1.2.0", f.deleted)
 	run(t, f.repo, "push", "-q", "origin", "main", "v1.2.0")
 	release, main := remind(t, f, "release:acme-api", "2026-12-01"), remind(t, f, "main:acme-api", "2026-12-01")
-	if release.Seen != "v1.2.0" {
+	if !slices.Equal(release.Seen, []string{"v1.2.0"}) {
 		t.Fatalf("made with %q", release.Seen)
 	}
 	there := f.options(nil)
@@ -163,8 +180,10 @@ func TestACloneThatIsBehindMakesNoReminderDue(t *testing.T) {
 		}
 	}
 	both := map[string][]string{"acme": {behind, f.repo}}
-	if tag, sha := Seen(both, "release:acme-api"), Seen(both, "main:acme-api"); tag != "v1.2.0" || sha != main.Seen {
-		t.Errorf("of two clones, a reminder is made with the one that is behind: %s, %s", tag, sha)
+	for _, r := range []reminder.Reminder{release, main} {
+		if seen, err := Seen(context.Background(), both, r.When); err != nil || !slices.Equal(seen, r.Seen) {
+			t.Errorf("of two clones, %s is made with the one that is behind: %q, %v", r.When, seen, err)
+		}
 	}
 	run(t, behind, "fetch", "-q", "--tags", "origin")
 	for _, r := range []reminder.Reminder{release, main} {
@@ -180,18 +199,100 @@ func TestACloneThatIsBehindMakesNoReminderDue(t *testing.T) {
 	}
 }
 
+func TestWhatTheRemoteAlreadyHasMakesNoReminderDueOnceFetched(t *testing.T) {
+	for _, first := range []string{"", "v1.0.0"} {
+		t.Run("the clone's newest release is "+first, func(t *testing.T) {
+			f := newFixture(t)
+			if first != "" {
+				run(t, f.repo, "tag", first, f.initial)
+				run(t, f.repo, "push", "-q", "origin", first)
+			}
+			behind := f.clone(t)
+			run(t, f.repo, "tag", "v1.1.0", f.deleted)
+			run(t, f.repo, "tag", "v1.2.0", f.deleted)
+			run(t, f.repo, "push", "-q", "origin", "main", "v1.1.0", "v1.2.0")
+			release, main := remindIn(t, f, behind, "release:acme-api", "2026-12-01"), remindIn(t, f, behind, "main:acme-api", "2026-12-01")
+			if want := []string{cmp.Or(first, NoRelease), "v1.1.0", "v1.2.0"}; !slices.Equal(release.Seen, want) {
+				t.Errorf("made with %q, want %q", release.Seen, want)
+			}
+			there := f.options(nil)
+			there.Repos = map[string][]string{"acme": {behind}}
+
+			for _, now := range []string{"before", "after"} {
+				for _, r := range []reminder.Reminder{release, main} {
+					if state, why := stateOf(t, there, r.ID); state != reminder.Open {
+						t.Errorf("%s %s its clone fetches what was there: %s, %q", r.When, now, state, why)
+					}
+				}
+				run(t, behind, "fetch", "-q", "--tags", "origin")
+			}
+
+			write(t, filepath.Join(f.repo, "app/next.py"), "next\n")
+			run(t, f.repo, "add", ".")
+			commitAt(t, f.repo, "2026-11-01T12:00:00Z", "next")
+			run(t, f.repo, "tag", "v1.3.0")
+			run(t, f.repo, "push", "-q", "origin", "main", "v1.3.0")
+			run(t, behind, "fetch", "-q", "--tags", "origin")
+			if state, why := stateOf(t, there, release.ID); state != reminder.Due || !strings.Contains(why, "acme-api released v1.3.0, seen on ") {
+				t.Errorf("after the next release: %s, %q", state, why)
+			}
+			if state, why := stateOf(t, there, main.ID); state != reminder.Due || !strings.Contains(why, "acme-api got new commits on main up to "+run(t, f.repo, "rev-parse", "--short=7", "HEAD")+", seen on ") {
+				t.Errorf("after the next push: %s, %q", state, why)
+			}
+		})
+	}
+}
+
+func TestAReminderIsMadeWithTheCloneWhenItsRemoteDoesNotAnswer(t *testing.T) {
+	f := newFixture(t)
+	run(t, f.repo, "tag", "v1.0.0", f.initial)
+	want := map[string][]string{"release:acme-api": {"v1.0.0"}, "main:acme-api": {run(t, f.repo, "rev-parse", "origin/main")}}
+	t.Setenv("GIT_SSH_COMMAND", "sh -c 'sleep 20'")
+	for origin, why := range map[string]string{filepath.Join(t.TempDir(), "gone"): "does not appear to be a git repository", "ssh://git@acme.invalid/acme-api": "too long"} {
+		run(t, f.repo, "remote", "set-url", "origin", origin)
+		for when, want := range want {
+			ctx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			start := time.Now()
+			seen, err := Seen(ctx, f.options(nil).Repos, when)
+			stop()
+			if err == nil || !strings.Contains(err.Error(), "the remote of acme-api did not say what it already has: ") || !strings.Contains(err.Error(), why) || !slices.Equal(seen, want) {
+				t.Errorf("%s with %s = %q, %v", when, origin, seen, err)
+			}
+			if took := time.Since(start); took > 10*time.Second {
+				t.Errorf("%s waited %s for %s", when, took, origin)
+			}
+		}
+	}
+	run(t, f.repo, "remote", "remove", "origin")
+	if seen, err := Seen(context.Background(), f.options(nil).Repos, "release:acme-api"); err != nil || !slices.Equal(seen, want["release:acme-api"]) {
+		t.Errorf("without a remote = %q, %v", seen, err)
+	}
+}
+
 func TestOfTwoReleasesOnOneCommitTheHigherIsTheNewer(t *testing.T) {
 	f := newFixture(t)
 	run(t, f.repo, "tag", "v1.9.0-rc1", f.initial)
 	r := remind(t, f, "release:acme-api", "2026-12-01")
 	run(t, f.repo, "tag", "v1.9.0", f.initial)
-	if state, why := stateOf(t, f.options(nil), r.ID); r.Seen != "v1.9.0-rc1" || state != reminder.Due || !strings.Contains(why, "released v1.9.0,") {
+	if state, why := stateOf(t, f.options(nil), r.ID); !slices.Equal(r.Seen, []string{"v1.9.0-rc1"}) || state != reminder.Due || !strings.Contains(why, "released v1.9.0,") {
 		t.Errorf("made with %q: %s, %q", r.Seen, state, why)
 	}
 	r = remind(t, f, "release:acme-api", "2026-12-01")
 	run(t, f.repo, "tag", "v1.10.0", f.initial)
-	if state, why := stateOf(t, f.options(nil), r.ID); r.Seen != "v1.9.0" || state != reminder.Due || !strings.Contains(why, "released v1.10.0,") {
+	if state, why := stateOf(t, f.options(nil), r.ID); !slices.Equal(r.Seen, []string{"v1.9.0"}) || state != reminder.Due || !strings.Contains(why, "released v1.10.0,") {
 		t.Errorf("made with %q: %s, %q", r.Seen, state, why)
+	}
+}
+
+func TestAnIssueNobodyFindsIsSaid(t *testing.T) {
+	f := newFixture(t)
+	remind(t, f, "issue:ENG-15", "2026-12-01")
+	remind(t, f, "issue:ENG-99", "2026-12-02")
+
+	left, err := Reminders(context.Background(), f.options(issuesByRef{"ENG-15": {"ENG-15", "In Progress", "started", time.Time{}}}))
+
+	if err == nil || err.Error() != "the Linear issues the reminders wait for: ENG-99 not found" || len(left) != 2 {
+		t.Errorf("left = %+v, %v", left, err)
 	}
 }
 
