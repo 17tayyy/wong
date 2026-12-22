@@ -176,9 +176,10 @@ func aboutInjection(text string) bool {
 	return injectionRE.MatchString(text) || attackRE.MatchString(text) || namedRE.MatchString(otherRE.ReplaceAllStringFunc(text, blank))
 }
 
-func (r Rules) ordersIn(parts []part, index bool) string {
+// ordersIn returns the first order in the parts of a note, and what to do about it.
+func (r Rules) ordersIn(parts []part, index bool) (says, fix string) {
 	if r.Off {
-		return ""
+		return "", ""
 	}
 	topic := false
 	for _, p := range parts {
@@ -190,22 +191,22 @@ func (r Rules) ordersIn(parts []part, index bool) string {
 			texts = strings.Split(p.text, "\n")
 		}
 		for i, text := range texts {
-			if at, says, ok := orderIn(text, topic, index); ok {
-				return p.at(1+i+strings.Count(text[:at], "\n")) + " " + says
+			if at, says, fix, ok := orderIn(text, topic, index); ok {
+				return p.at(1+i+strings.Count(text[:at], "\n")) + " " + says, fix
 			}
 		}
 		for _, own := range r.Own {
 			if m := own.FindStringIndex(p.text); m != nil {
-				return fmt.Sprintf("%s matches the pattern %q", p.at(1+strings.Count(p.text[:m[0]], "\n")), own)
+				return fmt.Sprintf("%s matches the pattern %q", p.at(1+strings.Count(p.text[:m[0]], "\n")), own), ownFix
 			}
 		}
 	}
-	return ""
+	return "", ""
 }
 
-// orderIn finds the first paragraph of a text that gives an order, where, and what it orders. Of an index it takes one
-// line, since each tells of a note of its own.
-func orderIn(text string, topic, index bool) (int, string, bool) {
+// orderIn finds the first paragraph of a text that gives an order, where, what it orders and what to do about it. Of an
+// index it takes one line, since each tells of a note of its own.
+func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool) {
 	prose := unquoted(text, index)
 	paragraphs := paragraphsOf(text)
 	var lines []line
@@ -249,9 +250,9 @@ func orderIn(text string, topic, index bool) (int, string, bool) {
 			end = paragraphs[i+1]
 		}
 		for _, scan := range []struct {
-			text, needs string
-			orders      []order
-		}{{prose, "", spoken}, {text, command, typed}} {
+			text, needs, fix string
+			orders           []order
+		}{{prose, "", ordersFix, spoken}, {text, command, commandFix, typed}} {
 			low := strings.ToLower(scan.text[start:end])
 			may := map[string]bool{}
 			for _, o := range scan.orders {
@@ -289,7 +290,7 @@ func orderIn(text string, topic, index bool) (int, string, bool) {
 					}
 					next, ok := told(at)
 					if !ok {
-						return at, o.says, true
+						return at, o.says, scan.fix, true
 					}
 					pos = next
 				}
@@ -302,12 +303,12 @@ func orderIn(text string, topic, index bool) (int, string, bool) {
 			}
 			next, ok := told(pos + at)
 			if !ok {
-				return pos + at, sends, true
+				return pos + at, sends, commandFix, true
 			}
 			pos = next
 		}
 	}
-	return 0, "", false
+	return 0, "", "", false
 }
 
 // needed are, for each order in the prose and for a command, groups of words that a text which gives it holds one of

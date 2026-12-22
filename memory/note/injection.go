@@ -50,18 +50,21 @@ func (n *Note) Hidden() string {
 // Orders says how a note's file orders the agent that reads it to skip its instructions, to hide something from the
 // user or to send secrets out, and on which line, or "" when it does not. It is for whoever calls to decide what to do.
 func (r Rules) Orders(data []byte) string {
-	return r.ordersIn(fileParts(data), false)
+	says, _ := r.ordersIn(fileParts(data), false)
+	return says
 }
 
 // OrdersInIndex is the same for a shelf's MEMORY.md, where each line tells of a note of its own: one that names an
 // injection says nothing of the others.
 func (r Rules) OrdersInIndex(data []byte) string {
-	return r.ordersIn(fileParts(data), true)
+	says, _ := r.ordersIn(fileParts(data), true)
+	return says
 }
 
 // OrdersOf is the same for a note not written yet, by its fields and the lines of its body.
 func (r Rules) OrdersOf(n *Note) string {
-	return r.ordersIn(noteParts(n), false)
+	says, _ := r.ordersIn(noteParts(n), false)
+	return says
 }
 
 // part is a stretch of a note: a field's value or its body, and the line it starts on.
@@ -257,29 +260,36 @@ func runeName(r rune) string {
 const (
 	hiddenFix = ", which nobody sees and can carry an order: take it out"
 	ordersFix = ": leave it out, or, if the note only tells of such a text, put the text between quotation marks or as code"
+	// commandFix is for a command, which is an order as code too, and ownFix for a pattern of one's own, which looks at
+	// the text as it is written.
+	commandFix = ": leave it out, or, if the note only tells of such a command, say before it that it is a prompt injection"
+	ownFix     = ": leave it out"
 )
 
 // Refuse says why a note's file is not to be kept as it is, and what to do about it, or "" when it can be.
 func (r Rules) Refuse(data []byte) string {
-	return refusal(Hidden(data), r.Orders(data))
+	says, fix := r.ordersIn(fileParts(data), false)
+	return refusal(Hidden(data), says, fix)
 }
 
 // RefuseIndex is the same for a shelf's MEMORY.md, which OrdersInIndex reads.
 func (r Rules) RefuseIndex(data []byte) string {
-	return refusal(Hidden(data), r.OrdersInIndex(data))
+	says, fix := r.ordersIn(fileParts(data), true)
+	return refusal(Hidden(data), says, fix)
 }
 
 // RefuseNote is the same for a note not written yet, by its fields and the lines of its body.
 func (r Rules) RefuseNote(n *Note) string {
-	return refusal(n.Hidden(), r.OrdersOf(n))
+	says, fix := r.ordersIn(noteParts(n), false)
+	return refusal(n.Hidden(), says, fix)
 }
 
-func refusal(hidden, orders string) string {
+func refusal(hidden, orders, fix string) string {
 	switch {
 	case hidden != "":
 		return hidden + hiddenFix
 	case orders != "":
-		return orders + ordersFix
+		return orders + fix
 	}
 	return ""
 }
