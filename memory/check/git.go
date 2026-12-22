@@ -28,6 +28,12 @@ type repo struct {
 		branch, sha, full string
 		when              time.Time
 	}
+	// origin is what the repo's origin has, once asked.
+	origin struct {
+		asked bool
+		refs  map[string]string
+		err   error
+	}
 }
 
 type deletion struct {
@@ -189,18 +195,28 @@ func git(dir, stdin string, args ...string) (string, error) {
 // remoteWait is how long a repo's remote has to answer.
 const remoteWait = 5 * time.Second
 
-// originRefs are the refs of the repo's origin that match the patterns, by name, with the commit or tag each is at now;
-// none when it has no origin. It never asks the user for a password.
-func (r *repo) originRefs(ctx context.Context, patterns ...string) (map[string]string, error) {
-	if _, err := git(r.dir, "", "remote", "get-url", "origin"); err != nil {
+// originRefs are the version tags and the main branch the repo's origin has now, by name, asked once; none when it has
+// no origin.
+func (r *repo) originRefs(ctx context.Context) (map[string]string, error) {
+	if !r.origin.asked {
+		r.origin.asked = true
+		r.origin.refs, r.origin.err = lsRemote(ctx, r.dir, "HEAD", "refs/heads/"+r.head.branch, "refs/tags/v*")
+	}
+	return r.origin.refs, r.origin.err
+}
+
+// lsRemote lists the refs of a repo's origin that match the patterns, by name, with the commit or tag each is at; none
+// when it has no origin. It never asks the user for a password.
+func lsRemote(ctx context.Context, dir string, patterns ...string) (map[string]string, error) {
+	if _, err := git(dir, "", "remote", "get-url", "origin"); err != nil {
 		return nil, nil
 	}
 	ctx, stop := context.WithTimeout(ctx, remoteWait)
 	defer stop()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.dir, "ls-remote", "origin"}, patterns...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "ls-remote", "origin"}, patterns...)...)
 	cmd.WaitDelay = time.Second
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
-	if _, err := git(r.dir, "", "config", "core.sshCommand"); err != nil && os.Getenv("GIT_SSH_COMMAND")+os.Getenv("GIT_SSH") == "" {
+	if _, err := git(dir, "", "config", "core.sshCommand"); err != nil && os.Getenv("GIT_SSH_COMMAND")+os.Getenv("GIT_SSH") == "" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	}
 	out, err := cmd.Output()

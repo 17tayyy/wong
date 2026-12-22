@@ -65,6 +65,8 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			r = r.In(time.Local)
 			if r.Seen, err = check.Seen(cmd.Context(), reg, r.When); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "wong: %v; the reminder goes by the last fetch here\n", err)
+			} else if len(r.Seen) == 0 && (r.Waits(reminder.Release) || r.Waits(reminder.Main)) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "wong: no repo linked on this machine is %s: without webhooks, what counts is what comes after a machine that has it first looks at it\n", r.Trigger().Ref)
 			}
 			if err := reminder.Save(*brain, r); err != nil {
 				return err

@@ -18,8 +18,9 @@ import (
 )
 
 // Reminders returns the reminders left to do of opts.Project, or of every one, after looking at whether what they wait
-// for has happened; it keeps in the brain the ones it did for. The error says what could not be looked at, and comes
-// with the reminders all the same.
+// for has happened; it keeps in the brain the ones it did for. One made without a clone of its repo at hand, as over
+// MCP, takes what the repo has the first time it is looked at with one, so that what comes next counts. The error says
+// what could not be looked at, and comes with the reminders all the same.
 func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 	left, err := reminder.Load(opts.Brain, opts.Project)
 	errs := []error{err}
@@ -69,7 +70,16 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 				now, happened = c.pushed(r)
 			}
 		}
-		if happened {
+		changed := happened
+		if !happened && len(r.Seen) == 0 && (r.Waits(reminder.Release) || r.Waits(reminder.Main)) {
+			has, err := seen(ctx, checkouts, r.Trigger())
+			if err == nil {
+				now.Seen, changed = has, len(has) > 0
+			} else if !slices.ContainsFunc(errs, func(e error) bool { return e != nil && e.Error() == err.Error() }) {
+				errs = append(errs, err)
+			}
+		}
+		if changed {
 			left[i] = now
 			errs = append(errs, reminder.Save(opts.Brain, now))
 		}
@@ -121,8 +131,12 @@ func Seen(ctx context.Context, all map[string][]string, when string) ([]string, 
 	if err != nil || t.Kind != reminder.Release && t.Kind != reminder.Main {
 		return nil, nil
 	}
+	return seen(ctx, openCheckouts(all), t)
+}
+
+func seen(ctx context.Context, checkouts []checkout, t reminder.Trigger) ([]string, error) {
 	var ahead *checkout
-	for _, c := range openCheckouts(all) {
+	for _, c := range checkouts {
 		if t.Of(c.name(), c.full) && (ahead == nil || c.last(t.Kind).After(ahead.last(t.Kind))) {
 			ahead = &c
 		}
@@ -165,7 +179,7 @@ func (c checkout) last(kind string) time.Time {
 }
 
 func (c checkout) seen(ctx context.Context, kind string) ([]string, error) {
-	there, err := c.originRefs(ctx, "HEAD", "refs/heads/"+c.head.branch, "refs/tags/v*")
+	there, err := c.originRefs(ctx)
 	if err != nil {
 		err = fmt.Errorf("the remote of %s did not say what it already has: %w", c.name(), err)
 	}

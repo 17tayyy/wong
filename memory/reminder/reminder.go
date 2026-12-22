@@ -62,9 +62,9 @@ type Reminder struct {
 	When string `yaml:"when,omitempty"`
 	// At is, for a date, its hour where the user is, as In sets it; without it, it is the hour of whoever looks.
 	At *time.Time `yaml:"at,omitempty"`
-	// Seen is what the repo already had when the reminder was made, if it was known: for release:<repo>, the newest
-	// version tag of the clone it was made in and those its remote had and the clone lacked; for main:<repo>, the last
-	// commit of its main branch.
+	// Seen is what the repo already had when the reminder was made, or when a machine with a clone of it first looked at
+	// one made without: for release:<repo>, the newest version tag of the clone and those its remote had and the clone
+	// lacked; for main:<repo>, the last commit of its main branch.
 	Seen    []string  `yaml:"seen,omitempty"`
 	By      string    `yaml:"by"`
 	Created time.Time `yaml:"created"`
@@ -353,7 +353,8 @@ func (r Reminder) Done(by string, now time.Time) Reminder {
 }
 
 // Merge joins two versions of a reminder's file that changed apart, as on two computers: what either saw happen
-// happened, and what either did is done; when both did, the first one counts, whichever side it is on.
+// happened, what either did is done, and what the repo already had is what either knew; when both did, the first one
+// counts, whichever side it is on.
 func Merge(p string, a, b []byte) ([]byte, error) {
 	x, err := Parse(p, a)
 	if err != nil {
@@ -368,6 +369,9 @@ func Merge(p string, a, b []byte) ([]byte, error) {
 	}
 	if x.Finished == nil || y.Finished != nil && cmp.Or(y.Finished.At.Compare(x.Finished.At), cmp.Compare(y.Finished.By, x.Finished.By)) < 0 {
 		x.Finished = y.Finished
+	}
+	if len(x.Seen) == 0 || len(y.Seen) > 0 && slices.Compare(y.Seen, x.Seen) < 0 {
+		x.Seen = y.Seen
 	}
 	return x.Marshal()
 }

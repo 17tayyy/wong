@@ -2,6 +2,7 @@ package reminder
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,5 +158,31 @@ func TestMergeKeepsWhatEitherSideSaw(t *testing.T) {
 	one, _ = Merge(r.Path(), a, b)
 	if other, _ := Merge(r.Path(), b, a); string(one) != string(other) {
 		t.Errorf("done by both in the same second, the sides merge apart:\n%s\n%s", one, other)
+	}
+}
+
+func TestMergeKeepsWhatEitherSideKnewOfTheRepo(t *testing.T) {
+	r := add(t, t.TempDir(), "acme", "release:acme-api", at("2026-12-10 12:00"))
+	with := func(seen ...string) []byte {
+		r.Seen = seen
+		data, _ := r.Marshal()
+		return data
+	}
+	for _, tt := range []struct {
+		a, b []byte
+		want []string
+	}{
+		{with(), with("v1.0.0"), []string{"v1.0.0"}},
+		{with("v1.0.0"), with("v1.1.0"), []string{"v1.0.0"}},
+	} {
+		for _, sides := range [][2][]byte{{tt.a, tt.b}, {tt.b, tt.a}} {
+			merged, err := Merge(r.Path(), sides[0], sides[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := Parse(r.Path(), merged); !slices.Equal(got.Seen, tt.want) {
+				t.Errorf("merged = %s, want seen %q", merged, tt.want)
+			}
+		}
 	}
 }

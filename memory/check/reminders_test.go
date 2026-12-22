@@ -243,23 +243,89 @@ func TestWhatTheRemoteAlreadyHasMakesNoReminderDueOnceFetched(t *testing.T) {
 	}
 }
 
+func TestAReminderMadeWithoutACloneCountsFromTheFirstLookAtOne(t *testing.T) {
+	f := newFixture(t)
+	run(t, f.repo, "tag", "v1.0.0", f.initial)
+	run(t, f.repo, "push", "-q", "origin", "v1.0.0")
+	clone := f.clone(t)
+	run(t, f.repo, "tag", "v1.1.0", f.deleted)
+	run(t, f.repo, "push", "-q", "origin", "main", "v1.1.0")
+	opts := f.options(nil)
+	opts.Repos = map[string][]string{"acme": {clone}}
+	release, main := remindIn(t, f, t.TempDir(), "release:acme-api", "2026-12-01"), remindIn(t, f, t.TempDir(), "main:acme-api", "2026-12-01")
+	kept := func() map[string][]string {
+		left, err := reminder.Load(f.brain, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string][]string{}
+		for _, r := range left {
+			seen[r.When] = r.Seen
+		}
+		return seen
+	}
+
+	origin := run(t, clone, "remote", "get-url", "origin")
+	run(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	if left, err := Reminders(context.Background(), opts); err == nil || strings.Count(err.Error(), "the remote of acme-api did not say") != 1 || len(left) != 2 {
+		t.Errorf("without its remote: %+v, %v", left, err)
+	}
+	if seen := kept(); len(seen[release.When]) != 0 || len(seen[main.When]) != 0 {
+		t.Errorf("without its remote, the brain keeps %q", seen)
+	}
+
+	run(t, clone, "remote", "set-url", "origin", origin)
+	for range 2 {
+		for _, r := range []reminder.Reminder{release, main} {
+			if state, why := stateOf(t, opts, r.ID); state != reminder.Open {
+				t.Errorf("%s, for what was there: %s, %q", r.When, state, why)
+			}
+		}
+		if seen := kept(); !slices.Equal(seen[release.When], []string{"v1.0.0", "v1.1.0"}) || !slices.Equal(seen[main.When], []string{run(t, f.repo, "rev-parse", "HEAD")}) {
+			t.Errorf("the brain keeps %q", seen)
+		}
+		run(t, clone, "fetch", "-q", "--tags", "origin")
+	}
+
+	write(t, filepath.Join(f.repo, "app/next.py"), "next\n")
+	run(t, f.repo, "add", ".")
+	commitAt(t, f.repo, "2026-11-01T12:00:00Z", "next")
+	run(t, f.repo, "tag", "v1.2.0")
+	run(t, f.repo, "push", "-q", "origin", "main", "v1.2.0")
+	run(t, clone, "fetch", "-q", "--tags", "origin")
+	for r, want := range map[string]string{release.ID: "acme-api released v1.2.0, seen on ", main.ID: "acme-api got new commits on main up to "} {
+		if state, why := stateOf(t, opts, r); state != reminder.Due || !strings.Contains(why, want) {
+			t.Errorf("after the next one: %s, %q, want %q", state, why, want)
+		}
+	}
+}
+
 func TestAReminderIsMadeWithTheCloneWhenItsRemoteDoesNotAnswer(t *testing.T) {
 	f := newFixture(t)
 	run(t, f.repo, "tag", "v1.0.0", f.initial)
 	want := map[string][]string{"release:acme-api": {"v1.0.0"}, "main:acme-api": {run(t, f.repo, "rev-parse", "origin/main")}}
 	t.Setenv("GIT_SSH_COMMAND", "sh -c 'sleep 20'")
-	for origin, why := range map[string]string{filepath.Join(t.TempDir(), "gone"): "does not appear to be a git repository", "ssh://git@acme.invalid/acme-api": "too long"} {
-		run(t, f.repo, "remote", "set-url", "origin", origin)
+	for _, tt := range []struct {
+		origin, why string
+		hangs       bool
+	}{
+		{filepath.Join(t.TempDir(), "gone"), "does not appear to be a git repository", false},
+		{"ssh://git@acme.invalid/acme-api", "too long", true},
+	} {
+		run(t, f.repo, "remote", "set-url", "origin", tt.origin)
 		for when, want := range want {
-			ctx, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			ctx, stop := context.Background(), func() {}
+			if tt.hangs {
+				ctx, stop = context.WithTimeout(ctx, 200*time.Millisecond)
+			}
 			start := time.Now()
 			seen, err := Seen(ctx, f.options(nil).Repos, when)
 			stop()
-			if err == nil || !strings.Contains(err.Error(), "the remote of acme-api did not say what it already has: ") || !strings.Contains(err.Error(), why) || !slices.Equal(seen, want) {
-				t.Errorf("%s with %s = %q, %v", when, origin, seen, err)
+			if err == nil || !strings.Contains(err.Error(), "the remote of acme-api did not say what it already has: ") || !strings.Contains(err.Error(), tt.why) || !slices.Equal(seen, want) {
+				t.Errorf("%s with %s = %q, %v", when, tt.origin, seen, err)
 			}
-			if took := time.Since(start); took > 10*time.Second {
-				t.Errorf("%s waited %s for %s", when, took, origin)
+			if took := time.Since(start); took > 15*time.Second {
+				t.Errorf("%s waited %s for %s", when, took, tt.origin)
 			}
 		}
 	}

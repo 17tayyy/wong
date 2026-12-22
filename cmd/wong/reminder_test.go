@@ -18,7 +18,7 @@ func TestReminder(t *testing.T) {
 	}
 	id, _, _ := strings.Cut(out, ":")
 	if out, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "Look at the release", "--project", "acme", "--for", "user", "--when", "release:acme-api", "--session", "s1"); err != nil ||
-		!strings.Contains(out, "for the user in acme, waits for release:acme-api") {
+		!strings.Contains(out, "for the user in acme, waits for release:acme-api") || !strings.Contains(out, "no repo linked on this machine is acme-api: ") {
 		t.Fatalf("add = %q, %v", out, err)
 	}
 	if out, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "x", "--project", "acme", "--when", "soon"); err == nil {

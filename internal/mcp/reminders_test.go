@@ -34,6 +34,11 @@ func TestReminders(t *testing.T) {
 	if out, _ := c.tool("list_reminders", `{}`); !strings.Contains(out, "No reminders left to do") {
 		t.Errorf("after done = %q", out)
 	}
+	for when, warns := range map[string]bool{"release:acme-api": true, "main:acme-api": true, "issue:ENG-16": false} {
+		if out, failed := c.tool("add_reminder", `{"text":"Look at it","project":"acme","when":"`+when+`"}`); failed || strings.Contains(out, "first looks at it") != warns {
+			t.Errorf("add_reminder on %s = %q", when, out)
+		}
+	}
 	yesterday := time.Now().AddDate(0, 0, -1).Format(time.DateOnly)
 	for _, day := range []string{yesterday, "2099-12-17"} {
 		if out, _ := c.tool("add_reminder", `{"text":"See how it went","project":"acme","when":"`+day+`"}`); !strings.Contains(out, "it comes due on "+day+" at 9:00, the user's time.") {

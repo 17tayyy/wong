@@ -68,7 +68,11 @@ func addReminder(s *Server, machine string, args json.RawMessage) (string, error
 	if !r.Zoned() {
 		when = "comes due " + userHour(r)
 	}
-	return fmt.Sprintf("Left reminder %s for the %s in %s; it %s.", r.ID, r.For, r.Project, when), nil
+	said := fmt.Sprintf("Left reminder %s for the %s in %s; it %s.", r.ID, r.For, r.Project, when)
+	if r.Waits(reminder.Release) || r.Waits(reminder.Main) {
+		said += " The webhooks count from now; without them, what counts is what comes after a machine with a clone of the repo first looks at it, when a session starts there."
+	}
+	return said, nil
 }
 
 // userHour is when a date left over MCP comes due: the server knows no time zone of the user's to tell whether it has.

@@ -330,9 +330,10 @@ Without `--when` it is due from the next session on. Otherwise it comes due on a
 commits on its main branch. The server hears of it by its [webhooks](#webhooks), and each
 machine, with or without them, looks at its own clone, as of its last fetch. What the repo
 already has when you leave the reminder does not count, even if your clone has yet to fetch
-it: `wong reminder add` asks the clone's remote with `git ls-remote`. A session that starts in
-the project shows the ones that are due, for the agent and for the user, until someone marks
-them done.
+it: `wong reminder add` asks the clone's remote with `git ls-remote`. One left where there is
+no clone, as over MCP, starts to count, for the machines, when one that has it first looks at
+it. A session that starts in the project shows the ones that are due, for the agent and for the
+user, until someone marks them done.
 
 They sync, and are encrypted, with the rest of the brain, as files in `reminders/`, but they
 are not notes: no index, search or check brings them. To see whether a GitHub issue closed,
@@ -519,8 +520,8 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 Your brain stays on your machines and your server, and a sealed one is only readable on
 your machines. wong talks to your server and, once you connect it or give it a key, to
 Linear; a server with a GitHub App talks to GitHub, and so does a machine with a reminder
-that waits for a GitHub issue, to ask for that issue. When you leave a reminder that waits
-for a repo's release or push, git asks that repo's own remote what it has. Nothing else. It
+that waits for a GitHub issue, to ask for that issue. For a reminder that waits
+for a repo's release or push, git asks that repo's own remote, once, what it has. Nothing else. It
 never asks for your Claude credentials or stores them.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says
