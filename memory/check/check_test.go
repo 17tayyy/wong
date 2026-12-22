@@ -659,6 +659,11 @@ func TestRunGoesOnPastANoteItCannotRead(t *testing.T) {
 	if lost < 0 || rep.Findings[lost].Ref != "format" || rep.Findings[lost].Severity != Stale {
 		t.Errorf("findings = %+v", rep.Findings)
 	}
+	paths, _ := filepath.Glob(filepath.Join(f.brain, "*", "*.md"))
+	deeper, _ := filepath.Glob(filepath.Join(f.brain, "projects", "*", "*.md"))
+	if want := len(paths) + len(deeper); rep.Notes != want {
+		t.Errorf("notes = %d, want %d", rep.Notes, want)
+	}
 	if !slices.ContainsFunc(rep.Findings, func(fd Finding) bool { return fd.Note == "projects/acme/order.md" && fd.Unfit() }) {
 		t.Errorf("the check stopped at the note it cannot read: %+v", rep.Findings)
 	}

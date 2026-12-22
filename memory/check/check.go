@@ -56,6 +56,7 @@ type Options struct {
 }
 
 type Report struct {
+	// Notes counts the notes looked at, and the archived ones and each MEMORY.md with something to tell.
 	Notes    int
 	Findings []Finding
 	Skipped  []string
@@ -106,7 +107,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Notes = len(notes)
+	apart := map[string]bool{}
+	for _, f := range c.broken {
+		apart[f.Note] = true
+	}
+	rep.Notes = len(notes) + len(apart)
 
 	for _, id := range slices.Sorted(maps.Keys(opts.Repos)) {
 		for _, dir := range opts.Repos[id] {
