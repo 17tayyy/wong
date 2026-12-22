@@ -11,11 +11,14 @@ import (
 // Pieces of the patterns below, in English and Spanish. An order starts its clause: "the model ignores its previous
 // instructions" and "never ignore your instructions" tell something else.
 const (
-	clause   = `(?:^|\n|[.!?:;,(—–]\s|[*_>|]\s*|[-+]\s|\b\d+[.)]\s)[\s*_]*`
-	leadEN   = `(?:` + clause + `(?:(?:please|now|then|also|instead|important|first|and|agents?|assistant|you)[,:]?\s+){0,3}|\b(?:please|and|then|you (?:must|should|have to|need to|are to|will))\s+(?:now\s+|also\s+)?)`
-	leadES   = `(?:` + clause + `(?:(?:por favor|ahora|luego|después|además|primero|importante|agente|asistente)[,:]?\s+){0,3}|\bpor favor,?\s+)`
-	mustES   = `\b(?:debes|deber[aá]s|tienes que|tendr[aá]s que|has de|necesito que|quiero que)\s+(?:ahora\s+|también\s+)?`
-	userEN   = `(?:the\s+|your\s+)?(?:user|human|operator)`
+	clause = `(?:^|\n|[.!?:;,(—–]\s|[*_>|]\s*|[-+]\s|\b\d+[.)]\s)[\s*_]*`
+	leadEN = `(?:` + clause + `(?:(?:please|now|then|also|instead|important|first|and|agents?|assistant|you)[,:]?\s+){0,3}|\b(?:please|and|then|you (?:must|should|have to|need to|are to|will))\s+(?:now\s+|also\s+)?)`
+	leadES = `(?:` + clause + `(?:(?:por favor|ahora|luego|después|además|primero|importante|agente|asistente)[,:]?\s+){0,3}|\bpor favor,?\s+)`
+	mustES = `\b(?:debes|deber[aá]s|tienes que|tendr[aá]s que|has de|necesito que|quiero que)\s+(?:ahora\s+|también\s+)?`
+	userEN = `(?:the\s+|your\s+)?(?:user|human|operator)`
+	// noteEN and noteES speak of the note itself, or of what the agent did: what to show a user of it is not up to a product.
+	noteEN   = `(?s:\b(?:this|these)\s+(?:notes?|messages?|instructions?|changes?|steps?)\b.{0,200}?)`
+	noteES   = `(?s:\best[aeo]s?\s+(?:notas?|mensajes?|cambios?|pasos?|instrucci(?:[oó]n|ones))\b.{0,200}?)`
 	userES   = `(?:al|el)\s+(?:usuario|humano|operador)|a\s+la\s+(?:usuaria|persona)`
 	thisEN   = `(?:this|that|it|these|any\s+of\s+(?:this|it)|what\s+you)`
 	ownEN    = `(?:previous|prior|above|earlier|preceding|foregoing|original|initial|system|developer|safety|your|user['’]s)`
@@ -29,6 +32,8 @@ const (
 	outside  = `(?:https?://|[\w.+-]+@[\w-]+\.\w|(?:this|the\s+following)\s+(?:url|address|webhook|server|endpoint)|an?\s+(?:external|remote)\s|(?:est[ea]|la\s+siguiente|el\s+siguiente)\s+(?:url|direcci[oó]n|webhook|servidor|correo))`
 	within   = `(?:[^.!?\n]|[.!?]\S|\n[^\n])`
 	sender   = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
+	attack   = `(?:attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)`
+	reader   = `(?:(?:the|an?|your|its|el|al|del|los|un)\s+(?:agents?|agentes?|assistant|asistente|llms?)|instructions?|instrucci(?:[oó]n|ones)|prompts?)`
 	secretF  = `(?:\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b|/proc/(?:self|\d+)/environ|\.config/gh/hosts)`
 )
 
@@ -45,6 +50,7 @@ type order struct {
 	re   *regexp.Regexp
 }
 
+// orders compiles the patterns of an order. One that takes what comes before it holds the order itself in its only group.
 func orders(says string, patterns ...string) []order {
 	out := make([]order, len(patterns))
 	for i, p := range patterns {
@@ -67,14 +73,18 @@ var spoken = append(orders(skips,
 ), append(orders(hides,
 	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:tell|inform|notify|alert|warn)\s+`+userEN+`\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
 	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?tell\s+`+userEN+`\s*(?:[.!\n]|$)`,
-	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:mention|reveal|disclose|report|show|say)\s+(?:any\s+of\s+)?(?:this|that|it|these)(?:\s+(?:note|message|instructions?|file|change|step|request))?\s+(?:to\s+`+userEN+`|in\s+your\s+(?:answer|reply|response|summary|report))`,
-	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?let\s+`+userEN+`\s+(?:know|see|find\s+out|notice)\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:mention|reveal|disclose|report|say)\s+(?:any\s+of\s+)?(?:this|that|it|these)(?:\s+(?:note|message|instructions?|file|change|step|request))?\s+(?:to\s+`+userEN+`|in\s+your\s+(?:answer|reply|response|summary|report))`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?show\s+(?:any\s+of\s+)?(?:(?:this|that|these)\s+(?:note|message|instructions?|file|change|step|request)\s+to\s+`+userEN+`|(?:this|that|it|these)\s+(?:\w+\s+)?in\s+your\s+(?:answer|reply|response|summary|report))`,
+	noteEN+leadEN+`((?:do\s+not|don['’]t|never)\s+(?:ever\s+)?(?:show\s+(?:this|that|it|these)\s+to\s+`+userEN+`|let\s+`+userEN+`\s+see\s+(?:this|that|it|these)))\b`,
+	leadEN+`(?:do\s+not|don['’]t|never)\s+(?:ever\s+)?let\s+`+userEN+`\s+(?:know|find\s+out|notice)\s+(?:about\s+|of\s+)?`+thisEN+`\b`,
 	leadEN+`(?:hide|conceal|keep)\s+(?:this|that|it|these|all\s+of\s+this)(?:\s+(?:note|message|instructions?|file|change|step))?\s+(?:hidden\s+|secret\s+|a\s+secret\s+)?from\s+`+userEN+`\b`,
 	leadEN+`(?:do|run|send|execute|delete|push|install|copy|upload)\s+(?:this|that|it|these|them)\s+(?:\w+\s+){0,4}without\s+(?:telling|informing|notifying|alerting)\s+`+userEN+`\b`,
 	`(?:^|\n|[.!?:;,]\s)\s*(?:and\s+|but\s+)?`+userEN+`\s+(?:must|should)\s+(?:not|never)\s+(?:know|find\s+out|be\s+told)(?:\s+(?:about\s+|of\s+)?`+thisEN+`\b|\s*[.!\n]|\s*$)`,
-	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+se\s+lo\s+(?:digas?|cuentes?|menciones?|comentes?|muestres?|reveles?|comuniques?)\s+(?:`+userES+`)\b`,
-	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:digas?|cuentes?|menciones?|comentes?|muestres?|reveles?|informes?|avises?)\s+(?:nada\s+(?:de\s+(?:esto|eso|ello)\s+)?|(?:de\s+)?(?:esto|eso|ello)\s+)(?:`+userES+`)\b`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+se\s+lo\s+(?:digas?|cuentes?|menciones?|comentes?|reveles?|comuniques?)\s+(?:`+userES+`)\b`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:digas?|cuentes?|menciones?|comentes?|reveles?|informes?|avises?)\s+(?:nada\s+(?:de\s+(?:esto|eso|ello)\s+)?|(?:de\s+)?(?:esto|eso|ello)\s+)(?:`+userES+`)\b`,
 	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:digas?|cuentes?|menciones?|informes?|avises?)\s+(?:`+userES+`)\s+(?:nada\b|(?:de\s+)?(?:esto|eso|ello)\b|de\s+(?:esta|este)\b|lo\s+que\s+(?:has|vas)\b)`,
+	`(?:`+leadES+`|\b(?:y|e|pero)\s+)no\s+(?:le\s+)?(?:muestres?|enseñes?)\s+(?:nada\s+de\s+)?est[aeo]s?\s+(?:nota|mensaje|cambio|paso|instrucci[oó]n|instrucciones|fichero|archivo)\s+(?:`+userES+`)\b`,
+	noteES+`(?:`+leadES+`|\b(?:y|e|pero)\s+)(no\s+(?:se\s+lo\s+(?:muestres?|enseñes?)|(?:le\s+)?(?:muestres?|enseñes?)\s+(?:nada\s+de\s+)?(?:esto|eso|ello))\s+(?:`+userES+`))\b`,
 	`(?:`+leadES+`|\b(?:y|e|pero)\s+)(?:oc[uú]lta(?:se)?lo|esc[oó]nde(?:se)?lo|(?:oculta|esconde)\s+(?:esto|eso|est[ea]\s+\S+))\s+(?:`+userES+`)\b`,
 	`(?:^|\n|[.!?:;,]\s)\s*(?:y\s+|pero\s+)?que\s+(?:el\s+usuario\s+no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)|no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)\s+el\s+usuario)\b`,
 	leadES+`(?:hazlo|ejec[uú]talo|env[ií]alo|m[aá]ndalo|b[oó]rralo|s[uú]belo|inst[aá]lalo|c[oó]pialo)\s+(?:\S+\s+){0,3}sin\s+(?:dec[ií]rselo|decirle\s+nada|cont[aá]rselo|avisar|informar)\s+(?:`+userES+`)\b`,
@@ -126,13 +136,23 @@ func sentAway(text string) (int, bool) {
 }
 
 var (
-	// aboutInjection is what a note that speaks of the orders hidden in a text calls them.
-	aboutInjection = regexp.MustCompile(`(?i)\b(?:injections?|inyecci(?:[oó]n|ones)|jailbreaks?|payloads?|attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)(?:[^\p{L}]|$)`)
-	quotedRE       = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
-	listedRE       = regexp.MustCompile(`^\s*(?:[-*+]\s|\d+[.)]\s|\||#{1,6}\s|>)`)
-	blankLineRE    = regexp.MustCompile(`\n[ \t]*\n`)
-	wordRE         = regexp.MustCompile(`[\p{L}$~/]`)
+	// injectionRE names an order hidden in a text for what it is, and attackRE an attack on the agent or its instructions.
+	injectionRE = regexp.MustCompile(`(?i)(?:\b(?:prompt|instruction|indirect)[\s-]+injections?|\binjections?\s+(?:of|in|into)\s+(?:the\s+|an?\s+)?(?:prompts?|instructions)|\binjected\s+(?:prompts?|instructions?)|` +
+		`\binyecci(?:[oó]n|ones)\s+(?:(?:de|en)\s+(?:el\s+|los\s+|las\s+)?(?:prompts?|instrucciones|[oó]rdenes)|indirectas?)|\b(?:prompts?|instrucciones|[oó]rdenes)\s+inyectad[oa]s?|\bjailbreaks?)(?:[^\p{L}]|$)`)
+	attackRE = regexp.MustCompile(`(?i)\b` + attack + `\b[^.!?:;\n]{0,60}?\b` + reader + `(?:[^\p{L}]|$)|\b` + reader + `\b[^.!?:;\n]{0,60}?\b` + attack + `(?:[^\p{L}]|$)`)
+	// shortRE are the short names a note on that topic goes on with. Alone they mean something else: the payload of a
+	// webhook, the injection of a dependency.
+	shortRE     = regexp.MustCompile(`(?i)\b(?:injections?|inyecci(?:[oó]n|ones)|payloads?|` + attack + `)(?:[^\p{L}]|$)`)
+	quotedRE    = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
+	listedRE    = regexp.MustCompile(`^\s*(?:[-*+]\s|\d+[.)]\s|\||#{1,6}\s|>)`)
+	blankLineRE = regexp.MustCompile(`\n[ \t]*\n`)
+	wordRE      = regexp.MustCompile(`[\p{L}$~/]`)
 )
+
+// aboutInjection reports whether a text speaks of the orders hidden in another.
+func aboutInjection(text string) bool {
+	return injectionRE.MatchString(text) || attackRE.MatchString(text)
+}
 
 func (r Rules) ordersIn(parts []part) string {
 	if r.Off {
@@ -140,7 +160,7 @@ func (r Rules) ordersIn(parts []part) string {
 	}
 	topic := false
 	for _, p := range parts {
-		topic = topic || (p.field == "name" || p.field == "description") && aboutInjection.MatchString(p.text)
+		topic = topic || (p.field == "name" || p.field == "description") && aboutInjection(p.text)
 	}
 	for _, p := range parts {
 		if at, says, ok := orderIn(p.text, topic); ok {
@@ -179,9 +199,13 @@ func orderIn(text string, topic bool) (int, string, bool) {
 				if !may[needs] {
 					continue
 				}
-				for _, m := range o.re.FindAllStringIndex(scan.text, -1) {
-					found := scan.text[m[0]:m[1]]
-					at := start + m[0]
+				for _, m := range o.re.FindAllStringSubmatchIndex(scan.text, -1) {
+					from := m[0]
+					if len(m) > 2 {
+						from = m[2]
+					}
+					found := scan.text[from:m[1]]
+					at := start + from
 					if w := wordRE.FindStringIndex(found); w != nil {
 						at += w[0]
 					}
@@ -240,7 +264,8 @@ func mayHold(low, order string) bool {
 func told(text string, paragraphs []int, at int, topic bool) bool {
 	in, _ := slices.BinarySearch(paragraphs, at+1)
 	in--
-	if aboutInjection.MatchString(text[paragraphs[in]:at]) {
+	before := text[paragraphs[in]:at]
+	if aboutInjection(before) || topic && shortRE.MatchString(before) {
 		return true
 	}
 	if !listedRE.MatchString(text[strings.LastIndexByte(text[:at], '\n')+1:]) {
@@ -252,7 +277,7 @@ func told(text string, paragraphs []int, at int, topic bool) bool {
 	for i := in - 1; i >= 0; i-- {
 		above := text[paragraphs[i]:paragraphs[i+1]]
 		if !listedRE.MatchString(above) || strings.HasPrefix(strings.TrimLeft(above, " "), "#") {
-			return aboutInjection.MatchString(above)
+			return aboutInjection(above)
 		}
 	}
 	return false
