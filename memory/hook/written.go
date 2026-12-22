@@ -49,6 +49,9 @@ func noteFixes(file string, created bool, env Env) string {
 	if leak := memory.Leaks(rel, data); leak != "" && !kept {
 		fixes = append(fixes, product.Name+" will not send this file to its server while "+leak)
 	}
+	if why := memory.Unfit(rel, data, env.Rules); why != "" {
+		fixes = append(fixes, why+"; and tell the user so, with this reason")
+	}
 	if project, scope, ok := shelfOf(rel); ok {
 		if n, err := note.Parse(data); err != nil {
 			fixes = append(fixes, fmt.Sprintf("its frontmatter does not parse (%v), so %s leaves it out", err, product.Name))

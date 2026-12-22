@@ -50,6 +50,11 @@ func (e entry) Stale() bool {
 	return slices.ContainsFunc(e.Issues, func(i issue) bool { return i.Severity == check.Stale })
 }
 
+// Unfit reports whether a finding says the note would be refused today, for hidden characters or orders to the agent.
+func (e entry) Unfit() bool {
+	return slices.ContainsFunc(e.Issues, func(i issue) bool { return i.Finding.Unfit() })
+}
+
 // ShowDescription reports whether the description says more than the name.
 func (e entry) ShowDescription() bool {
 	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), ".")) }

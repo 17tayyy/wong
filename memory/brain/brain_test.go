@@ -323,3 +323,41 @@ func TestAShelfOfManyNotesKeepsItsIndexSmallWithItsCoreAndTheRestByTag(t *testin
 		t.Errorf("the notes that do not fit are not summed up by tag:\n%s", got)
 	}
 }
+
+func TestWriteRefusesCharactersNobodySees(t *testing.T) {
+	dir := t.TempDir()
+	n := note.New("ports", "d", note.Reference, "project:acme", "\none\n80\u200b80\n")
+	if _, err := Write(dir, "projects/acme", n); err == nil || !strings.Contains(err.Error(), "line 2 of its body holds U+200B") {
+		t.Errorf("Write = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "projects/acme")); !os.IsNotExist(err) {
+		t.Errorf("a refused note left something: %v", err)
+	}
+}
+
+func TestMovingRefusesCharactersNobodySees(t *testing.T) {
+	brain := newBrain(t)
+	for _, rel := range []string{"projects/acme/ports.md", "projects/acme/archive/hosts.md"} {
+		path := filepath.Join(brain, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("---\nname: n\ndescription: d\n---\nOn 80\u200b80.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, move := range map[string]func() (string, error){
+		"move":      func() (string, error) { return Move(brain, "projects/acme/ports.md", "me") },
+		"archive":   func() (string, error) { return Archive(brain, "projects/acme/ports.md") },
+		"unarchive": func() (string, error) { return Unarchive(brain, "projects/acme/archive/hosts.md") },
+	} {
+		if _, err := move(); err == nil || !strings.Contains(err.Error(), "was not moved: line 5 holds U+200B") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	for _, rel := range []string{"projects/acme/ports.md", "projects/acme/archive/hosts.md"} {
+		if _, err := os.Stat(filepath.Join(brain, rel)); err != nil {
+			t.Errorf("a note that was not moved is gone: %v", err)
+		}
+	}
+}

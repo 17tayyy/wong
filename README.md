@@ -171,7 +171,8 @@ flowchart LR
   - call an issue open that is closed;
   - cite a commit that is on no remote branch;
   - link to a note that does not exist;
-  - leave work for a deploy that has already happened.
+  - leave work for a deploy that has already happened;
+  - hold [hidden text or orders to the agent](#notes-that-carry-orders).
 - **Kept by the agents.** wong never calls a model. Its hooks bring the outdated notes
   into each session, and the agent fixes them with the `maintain-brain` skill.
 - **There when it matters.** When you send a message, the agent gets the project's notes
@@ -305,8 +306,51 @@ Notes point to their sources instead of copying their state. Write "tracked in E
 not "ENG-15 is in progress".
 
 A note that is no longer needed goes to the archive with `wong note archive`: out of the
-index, the checks and search, until `wong note unarchive` brings it back. `wong tidy`
-proposes the notes to archive, the superseded ones among them.
+index, the checks and search, until `wong note unarchive` brings it back. Of an archived
+note, `wong check` only looks for characters nobody sees and orders to the agent, as told
+below. `wong tidy` proposes the notes to archive, the superseded ones among them.
+
+### Notes that carry orders
+
+What a note says reaches every session, and an agent may write one after reading an issue
+or an error that someone else wrote. So wong checks each note, and the `MEMORY.md` of each
+shelf, before it takes it:
+
+1. **Characters nobody sees**: zero width characters, changes of direction, Unicode tag
+   characters and control characters. wong always refuses them, and says which one it is
+   and on which line. The joiners that emojis, Persian or Hindi need are fine.
+2. **Text that orders the agent** to skip its instructions, to hide something from the user,
+   or to send secrets, keys or environment variables out. wong does not save the note, and
+   tells the agent why and to tell you.
+
+The check is a fixed list of patterns in English and Spanish, not a model: it stops the
+known ways to say it, not every way. A note may talk about these orders. Text between
+quotation marks or as code is not taken as an order, nor are the examples of a note that
+names prompt injection, or an attack on the agent, as its subject. A command that sends out
+your environment or a file of secrets is one as code too, except in such an example. In a
+list, an item that names an injection says nothing of the next ones, and in a `MEMORY.md`
+each line is looked at on its own.
+
+It runs when an agent writes a note in the brain's folder, in `wong note write`, over MCP,
+in the dashboard, on import, when a note is moved, archived or brought back from the
+history, and on a push: on your machine first, and on the server for each file it gets. A
+refused note that an agent already wrote in the folder stays there, and does not leave the
+machine; if it was moved there by hand, the server keeps the old copy meanwhile. A sealed
+brain is only checked on your machines, since the server cannot read it, and `wong keys
+seal` waits until the notes the server already holds pass, the ones you moved included.
+What a pull brings is not checked again. `wong check` lists the notes, archived ones and
+`MEMORY.md` included, already in the brain that would not pass, and changes none.
+
+`~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
+machine and on the server. A browser that opens a sealed brain follows the server's. The
+first check cannot be turned off.
+
+```yaml
+injection:
+  orders: true            # false turns the second check off, your patterns included
+  patterns:               # more patterns to refuse, as Go regular expressions
+    - (?i)always approve
+```
 
 `wong precheck --install` adds wong to a repo's pre-commit hook: a commit that touches a
 file with a pitfall noted on it prints the pitfall, and goes through all the same.
@@ -491,7 +535,8 @@ Linear; a server with a GitHub App talks to GitHub. Nothing else. It never asks 
 Claude credentials or stores them.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says
-where. So does a note marked `visibility: local`.
+where. So does a note marked `visibility: local`, and one with
+[hidden text or orders to the agent](#notes-that-carry-orders).
 
 When a session ends, wong tells your server which notes it read: their paths, when, and
 how they reached the session. Never what you or the agent said, and not the notes kept on

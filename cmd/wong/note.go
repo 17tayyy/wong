@@ -120,6 +120,22 @@ func newNoteSearchCmd(brainDir *string) *cobra.Command {
 	return cmd
 }
 
+// fitToMove refuses to move or archive a note that would be refused if it were written now.
+func fitToMove(brainDir, rel string) error {
+	rules, err := noteRules()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(brainDir, rel))
+	if err != nil {
+		return err
+	}
+	if why := rules.Refuse(data); why != "" {
+		return fmt.Errorf("%s stays where it is: %s; if you are an agent, tell the user so, with this reason", rel, why)
+	}
+	return nil
+}
+
 // newNoteArchiveCmd puts a note in its shelf's archive, or with back, takes it out.
 func newNoteArchiveCmd(brainDir *string, back bool) *cobra.Command {
 	use, short, move, done := "archive <note>", "Keep a note that is no longer needed out of the way: out of MEMORY.md, check, the hooks and search", brain.Archive, "archived"
@@ -132,11 +148,15 @@ func newNoteArchiveCmd(brainDir *string, back bool) *cobra.Command {
 		Long: short + ".\n\n" +
 			"An archived note lives in archive/ inside its shelf, is listed in that folder's\n" +
 			"MEMORY.md, keeps its history and syncs as any other, and links to it still work.\n" +
-			"Agents see it only when asked: wong note search --archive, or reading the archive.",
+			"Agents see it only when asked: wong note search --archive, or reading the archive.\n" +
+			"wong check only looks in it for characters nobody sees and orders to the agent.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rel, err := brain.Resolve(*brainDir, args[0])
 			if err != nil {
+				return err
+			}
+			if err := fitToMove(*brainDir, rel); err != nil {
 				return err
 			}
 			dest, err := move(*brainDir, rel)
@@ -169,7 +189,10 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 			"It refuses a --tag that is a spelling of a tag in use (wong tags lists them), a [[link]]\n" +
 			"that reaches no note, and a note on the same shelf that covers the same subject: update\n" +
 			"that one instead, or pass --distinct when the subject is really different. Afterwards it\n" +
-			"lists the related notes the new one does not link yet.",
+			"lists the related notes the new one does not link yet.\n\n" +
+			"It also refuses a note with characters nobody sees, or with text that orders the agent to\n" +
+			"skip its instructions, hide something from the user or send secrets out; config.yaml sets\n" +
+			"the second check.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			k, err := note.ParseKind(kind)
@@ -200,6 +223,13 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 			}
 			n := note.New(name, description, k, scope, "\n"+strings.TrimSpace(string(body))+"\n")
 			n.Sources, n.Pending, n.AppliesTo, n.Supersedes = sources, pending, appliesTo, supersedes
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
+			if why := rules.RefuseNote(n); why != "" {
+				return fmt.Errorf("the note was not written: %s; if you are an agent, tell the user so, with this reason", why)
+			}
 			g, err := graph.Load(*brainDir)
 			if err != nil {
 				return err
@@ -328,6 +358,9 @@ func newNoteMoveCmd(brainDir *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := fitToMove(*brainDir, rel); err != nil {
+				return err
+			}
 			dest, err := brain.Move(*brainDir, rel, to)
 			if err != nil {
 				return err
@@ -382,7 +415,11 @@ func checkOptions(ctx context.Context, brainDir string, warn io.Writer) (check.O
 	if err != nil {
 		return check.Options{}, err
 	}
-	opts := check.Options{Brain: brainDir, Repos: reg}
+	rules, err := noteRules()
+	if err != nil {
+		return check.Options{}, err
+	}
+	opts := check.Options{Brain: brainDir, Repos: reg, Rules: rules}
 	if c := linearClient(ctx, brainDir, warn); c != nil {
 		opts.Tracker = c
 	}

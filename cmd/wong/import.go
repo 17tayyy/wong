@@ -58,6 +58,9 @@ func runImport(cmd *cobra.Command, home, brain, from string, maps []string, dryR
 	for _, warning := range res.Warnings {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", warning)
 	}
+	for _, refused := range res.Refused {
+		fmt.Fprintln(cmd.ErrOrStderr(), "not imported:", refused)
+	}
 	if err != nil {
 		return err
 	}
@@ -83,7 +86,11 @@ func importMemory(home, brain, from string, maps []string, dryRun bool) ([]impor
 	if err != nil {
 		return nil, nil, importer.Result{}, err
 	}
-	res, err := importer.Apply(brain, sources, dryRun)
+	rules, err := noteRules()
+	if err != nil {
+		return nil, nil, importer.Result{}, err
+	}
+	res, err := importer.Apply(brain, sources, rules, dryRun)
 	if err == nil && !dryRun {
 		err = recordRepos(sources)
 	}

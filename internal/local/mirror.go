@@ -86,6 +86,8 @@ func Start(brain string, cloud *remote.Client, version string, log *slog.Logger)
 	if err != nil {
 		return nil, err
 	}
+	store.SetRules(cloud.Rules)
+	store.SetMirror()
 	name, _ := os.Hostname()
 	if name == "" {
 		name = "this machine"
@@ -116,7 +118,7 @@ func Start(brain string, cloud *remote.Client, version string, log *slog.Logger)
 	m := &Mirror{URL: "http://" + ln.Addr().String(), Token: token, brain: brain, machine: name, cloud: cloud, store: store, log: log,
 		srv: &http.Server{Handler: root, ReadHeaderTimeout: 10 * time.Second}}
 	m.local = remote.NewClient(m.URL, token, 30*time.Second)
-	m.local.State = statePath
+	m.local.State, m.local.Mirror = statePath, true
 	go func() {
 		if err := m.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("local server", "err", err)

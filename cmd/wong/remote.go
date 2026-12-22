@@ -92,6 +92,10 @@ func newServeCmd() *cobra.Command {
 			if account != "" && dir == "" {
 				return errors.New("--account goes with --accounts")
 			}
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
 			limits := remote.Limits{Requests: maxRequests, Sealed: sealedOnly}
 			for _, l := range []struct {
 				flag, value string
@@ -118,6 +122,7 @@ func newServeCmd() *cobra.Command {
 					return err
 				}
 				store.SetLimits(limits)
+				store.SetRules(rules)
 				cloud, err := remote.NewCloudAIs(db + ".cloud-key")
 				if err != nil {
 					return err
@@ -134,6 +139,7 @@ func newServeCmd() *cobra.Command {
 					return err
 				}
 				folder.SetLimits(limits)
+				folder.SetRules(rules)
 				cloud, err := remote.NewCloudAIs(filepath.Join(dir, ".cloud-key"))
 				if err != nil {
 					return err
@@ -646,6 +652,10 @@ func syncBrain(cmd *cobra.Command, client *remote.Client, brain string, pull, pu
 		fmt.Fprintf(out, "pulled: %d updated, %d deleted\n", len(res.Updated), len(res.Deleted))
 	}
 	if push {
+		var err error
+		if client.Rules, err = noteRules(); err != nil {
+			return err
+		}
 		res, err := remote.Push(cmd.Context(), client, brain)
 		if err != nil {
 			return err
@@ -726,6 +736,9 @@ func remoteClient(timeout time.Duration) (*remote.Client, error) {
 		return nil, err
 	}
 	client := remote.NewClient(cfg.URL, cfg.Token, timeout)
+	if client.Rules, err = noteRules(); err != nil {
+		return nil, err
+	}
 	if client.Device, err = remote.LoadDevice(); err != nil {
 		return nil, err
 	}

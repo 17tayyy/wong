@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/internal/linear"
+	"github.com/17tayyy/wong/memory"
 	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/secrets"
 )
@@ -46,8 +47,8 @@ type Result struct {
 
 // Refusal is a file a push held back, and why, never with the secret it may hold.
 type Refusal struct {
-	Path   string
-	Reason string
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
 }
 
 // Synced reports whether a file of the brain, by its slash path, syncs: all but each machine's own folders, git's, wong's and Obsidian's.
@@ -151,7 +152,8 @@ func Pull(ctx context.Context, c *Client, brain string) (Result, error) {
 	return res, st.saveAt(brain, c.statePath())
 }
 
-// Push sends every file changed since the last sync but those waiting on a conflict, the notes kept on this machine, and the files with what looks like a secret, which it refuses.
+// Push sends every file changed since the last sync but those waiting on a conflict, the notes kept on this machine, and
+// the files it refuses: those with what looks like a secret, and the notes with characters nobody sees or orders to the agent.
 func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	var res Result
 	if err := c.Unlock(ctx); err != nil {
@@ -165,7 +167,11 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	var pushes []Upload
+	var pushes, left []Upload
+	hold := func(path, sha, why string) {
+		res.Refused = append(res.Refused, Refusal{path, why})
+		left = append(left, Upload{Path: path, Base: st.Files[path], Sha: sha})
+	}
 	for path, sha := range local {
 		if _, waiting := st.Conflicts[path]; waiting || sha == st.Files[path] || kept[path] {
 			continue
@@ -175,11 +181,15 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 			return res, err
 		}
 		if _, err := Kept(path, data); err != nil {
-			res.Refused = append(res.Refused, Refusal{path, err.Error()})
+			hold(path, sha, err.Error())
 			continue
 		}
 		if leak := Leaks(path, data); leak != "" {
-			res.Refused = append(res.Refused, Refusal{path, leak})
+			hold(path, sha, leak)
+			continue
+		}
+		if why := memory.Unfit(path, data, c.Rules); why != "" && !c.Mirror {
+			hold(path, sha, why)
 			continue
 		}
 		info, err := os.Stat(filepath.Join(brain, path))
@@ -203,6 +213,7 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 			pushes = append(pushes, Upload{Path: path, Base: synced})
 		}
 	}
+	pushes = withoutMoved(pushes, left)
 	keptNow := slices.Sorted(maps.Keys(kept))
 	changed = changed || !slices.Equal(keptNow, st.Local)
 	st.Local = keptNow
@@ -217,15 +228,17 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	accepted, conflicts, err := c.Push(ctx, sealed)
+	answer, err := c.push(ctx, sealed)
 	if err != nil {
 		return res, err
 	}
+	res.Refused = append(res.Refused, answer.Refused...)
+	slices.SortFunc(res.Refused, func(a, b Refusal) int { return strings.Compare(a.Path, b.Path) })
 	sent := map[string]string{}
 	for _, p := range pushes {
 		sent[p.Path] = p.Sha
 	}
-	for _, name := range accepted {
+	for _, name := range answer.Accepted {
 		path, ok := known[name]
 		if !ok {
 			continue
@@ -233,7 +246,7 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 		st.synced(path, sent[path])
 		res.Pushed = append(res.Pushed, path)
 	}
-	for _, ch := range conflicts {
+	for _, ch := range answer.Conflicts {
 		ch, ok, err := c.unseal(ch, known)
 		if err != nil {
 			return res, err

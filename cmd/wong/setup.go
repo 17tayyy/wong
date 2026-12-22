@@ -194,6 +194,10 @@ func setupSync(cmd *cobra.Command, u *ui.UI, client *remote.Client, brain string
 			sp.Stop("Pulled " + files(n) + " from the server, and removed " + files(len(res.Deleted)) + " it no longer has")
 		}
 	} else {
+		var err error
+		if client.Rules, err = noteRules(); err != nil {
+			return err
+		}
 		sp := u.Spin("Pushing the brain to the server", "")
 		res, err := remote.Push(cmd.Context(), client, brain)
 		if err != nil {
@@ -249,6 +253,9 @@ func setupImport(cmd *cobra.Command, u *ui.UI, home, brain string, maps []string
 	}
 	for _, warning := range res.Warnings {
 		u.Warn(warning)
+	}
+	if len(res.Refused) > 0 {
+		u.Warn(notes(len(res.Refused))+" not imported for what they hold:", res.Refused...)
 	}
 	if err != nil {
 		return err

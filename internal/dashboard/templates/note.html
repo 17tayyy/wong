@@ -30,10 +30,10 @@
     {{icon "triangle-alert"}}
     <div>
       {{if eq (len .) 1}}{{with index . 0}}
-      <p><b>{{if eq .Severity "stale"}}This note contradicts its source.{{else}}This note may be out of date.{{end}}</b> {{.Message}}.</p>
+      <p><b>{{if eq .Severity "stale"}}This note contradicts its source.{{else if .Unfit}}This note would be refused today.{{else}}This note may be out of date.{{end}}</b> {{.Message}}.</p>
       <p class="muted">{{.Ref}} · found by {{.Source}}.</p>
       {{end}}{{else}}
-      <p><b>{{if $.Entry.Stale}}This note contradicts its sources{{else}}This note may be out of date{{end}}</b> · {{len .}} findings</p>
+      <p><b>{{if $.Entry.Stale}}This note contradicts its sources{{else if $.Entry.Unfit}}This note would be refused today{{else}}This note may be out of date{{end}}</b> · {{len .}} findings</p>
       <ul class="findings">{{range .}}<li>{{.Message}} <span class="muted">· {{.Ref}} · {{.Source}}</span></li>{{end}}</ul>
       {{end}}
       <p class="muted">The agent working on this project fixes it with the maintain-brain skill, or you can fix the text here.</p>

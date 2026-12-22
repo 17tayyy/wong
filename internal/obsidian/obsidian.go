@@ -119,7 +119,7 @@ var (
 )
 
 // Import brings a vault's notes onto one shelf of the brain, keeping their properties and never writing over a note.
-func Import(vault, brainDir, shelf string, kind note.Kind, dryRun bool) (ImportReport, error) {
+func Import(vault, brainDir, shelf string, kind note.Kind, rules note.Rules, dryRun bool) (ImportReport, error) {
 	var rep ImportReport
 	folder, scope, err := brain.Folder(shelf)
 	if err != nil {
@@ -171,6 +171,8 @@ func Import(vault, brainDir, shelf string, kind note.Kind, dryRun bool) (ImportR
 			item.Skipped = "the brain already has " + item.To
 		} else if other, dup := taken[item.To]; dup {
 			item.Skipped = "same file name as " + other
+		} else if why := rules.RefuseNote(n); why != "" {
+			item.Skipped = why
 		} else {
 			taken[item.To] = item.From
 			notes = append(notes, n)
