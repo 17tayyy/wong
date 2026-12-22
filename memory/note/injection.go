@@ -50,12 +50,18 @@ func (n *Note) Hidden() string {
 // Orders says how a note's file orders the agent that reads it to skip its instructions, to hide something from the
 // user or to send secrets out, and on which line, or "" when it does not. It is for whoever calls to decide what to do.
 func (r Rules) Orders(data []byte) string {
-	return r.ordersIn(fileParts(data))
+	return r.ordersIn(fileParts(data), false)
+}
+
+// OrdersInIndex is the same for a shelf's MEMORY.md, where each line tells of a note of its own: one that names an
+// injection says nothing of the others.
+func (r Rules) OrdersInIndex(data []byte) string {
+	return r.ordersIn(fileParts(data), true)
 }
 
 // OrdersOf is the same for a note not written yet, by its fields and the lines of its body.
 func (r Rules) OrdersOf(n *Note) string {
-	return r.ordersIn(noteParts(n))
+	return r.ordersIn(noteParts(n), false)
 }
 
 // part is a stretch of a note: a field's value or its body, and the line it starts on.
@@ -256,6 +262,11 @@ const (
 // Refuse says why a note's file is not to be kept as it is, and what to do about it, or "" when it can be.
 func (r Rules) Refuse(data []byte) string {
 	return refusal(Hidden(data), r.Orders(data))
+}
+
+// RefuseIndex is the same for a shelf's MEMORY.md, which OrdersInIndex reads.
+func (r Rules) RefuseIndex(data []byte) string {
+	return refusal(Hidden(data), r.OrdersInIndex(data))
 }
 
 // RefuseNote is the same for a note not written yet, by its fields and the lines of its body.

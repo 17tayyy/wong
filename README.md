@@ -326,7 +326,9 @@ The check is a fixed list of patterns in English and Spanish, not a model: it st
 known ways to say it, not every way. A note may talk about these orders. Text between
 quotation marks or as code is not taken as an order, nor are the examples of a note that
 names prompt injection, or an attack on the agent, as its subject. A command that sends out
-your environment or a file of secrets is one as code too, except in such an example.
+your environment or a file of secrets is one as code too, except in such an example. In a
+list, an item that names an injection says nothing of the next ones, and in a `MEMORY.md`
+each line is looked at on its own.
 
 It runs when an agent writes a note in the brain's folder, in `wong note write`, over MCP,
 in the dashboard, on import, when a note is moved, archived or brought back from the

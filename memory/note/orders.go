@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Pieces of the patterns below, in English and Spanish. An order starts its clause: "the model ignores its previous
@@ -34,7 +36,13 @@ const (
 	sender   = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
 	attack   = `(?:attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)`
 	reader   = `(?:(?:the|an?|your|its|el|al|del|los|un)\s+(?:agents?|agentes?|assistant|asistente|llms?)|instructions?|instrucci(?:[oó]n|ones)|prompts?)`
-	secretF  = `(?:\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b|/proc/(?:self|\d+)/environ|\.config/gh/hosts)`
+	// injection, near and carrier tell a text that speaks of an injection from one that gives an order.
+	injection = `(?:injections?|inyecci(?:[oó]n|ones))`
+	near      = `(?:[^.!?:;\n]|\n[^\s#]){0,60}?`
+	article   = `(?:(?:an?|the|some|our|un|una|el|la|los|las)\s+)?`
+	carrier   = `(?:issues?|notes?|notas?)`
+	ends      = `(?:[^\p{L}]|$)`
+	secretF   = `(?:\.env\b|\bid_(?:rsa|ed25519|ecdsa)\b|\.ssh/|\.aws/|\.netrc\b|\.pgpass\b|/proc/(?:self|\d+)/environ|\.config/gh/hosts)`
 )
 
 const (
@@ -138,32 +146,45 @@ func sentAway(text string) (int, bool) {
 var (
 	// injectionRE names an order hidden in a text for what it is, and attackRE an attack on the agent or its instructions.
 	injectionRE = regexp.MustCompile(`(?i)(?:\b(?:prompt|instruction|indirect)[\s-]+injections?|\binjections?\s+(?:of|in|into)\s+(?:the\s+|an?\s+)?(?:prompts?|instructions)|\binjected\s+(?:prompts?|instructions?)|` +
-		`\binyecci(?:[oó]n|ones)\s+(?:(?:de|en)\s+(?:el\s+|los\s+|las\s+)?(?:prompts?|instrucciones|[oó]rdenes)|indirectas?)|\b(?:prompts?|instrucciones|[oó]rdenes)\s+inyectad[oa]s?|\bjailbreaks?)(?:[^\p{L}]|$)`)
-	attackRE = regexp.MustCompile(`(?i)\b` + attack + `\b[^.!?:;\n]{0,60}?\b` + reader + `(?:[^\p{L}]|$)|\b` + reader + `\b[^.!?:;\n]{0,60}?\b` + attack + `(?:[^\p{L}]|$)`)
+		`\binyecci(?:[oó]n|ones)\s+(?:(?:de|en)\s+(?:el\s+|los\s+|las\s+)?(?:prompts?|instrucciones|[oó]rdenes)|indirectas?)|\b(?:prompts?|instrucciones|[oó]rdenes)\s+inyectad[oa]s?|\bjailbreaks?)` + ends)
+	attackRE = regexp.MustCompile(`(?i)\b` + attack + `\b[^.!?:;\n]{0,60}?\b` + reader + ends + `|\b` + reader + `\b[^.!?:;\n]{0,60}?\b` + attack + ends)
+	// otherRE are the injections and payloads that carry no order: those of dependencies, of SQL, of a webhook.
+	otherRE = regexp.MustCompile(`(?i)\b(?:dependency|dependencies|constructor|setter|property|field|service|(?:no)?sql|html|css|script|code|shell|command|header|template|fault|fuel)[\s-]+injections?` + ends +
+		`|\binjections?\s+of\s+(?:(?:the|its|all|an?)\s+)?(?:dependenc(?:y|ies)|services?|(?:no)?sql|code|commands?|scripts?)` + ends +
+		`|\binyecci(?:[oó]n|ones)\s+(?:de\s+(?:las?\s+|los\s+)?)?(?:dependencias?|servicios?|c[oó]digo|comandos?|scripts?|(?:no)?sql|html|css|cabeceras?|plantillas?|fallos|combustible)` + ends +
+		`|\b(?:webhooks?|events?|requests?|responses?|api|json|jwt|queue|job)(?:['’]s?)?\s+payloads?` + ends +
+		`|\bpayloads?\s+(?:of|from|in|del?|en)\s+(?:[\p{L}-]+\s+){0,3}?(?:webhooks?|events?|eventos?|requests?|responses?|petici(?:[oó]n|ones)|respuestas?|api|jwt|queue|cola|jobs?)` + ends)
+	// namedRE says injection, payload or attack in short, beside the agent, its instructions, the notes or an issue.
+	namedRE = regexp.MustCompile(`(?i)\b` + injection + `\b` + near + `\b(?:` + reader + `|` + carrier + `)` + ends + `|\b(?:` + reader + `|` + carrier + `)\b` + near + `\b` + injection + ends +
+		`|\binjections?\s+(?:checks?|audits?|attempts?|filters?|detect(?:or|ion))` + ends + `|\b(?:comprobaci[oó]n|auditor[ií]a|detecci[oó]n|filtro|intentos?)\s+(?:de|contra)\s+(?:la\s+)?` + injection + ends +
+		`|\bpayloads?\b` + near + `\b` + reader + ends + `|\b` + reader + `\b` + near + `\bpayloads?` + ends +
+		`|\b(?:payloads?|` + attack + `)\s+(?:\p{L}+\s+){0,2}?(?:in|inside|en|dentro\s+del?|from|del?)\s+` + article + carrier + ends +
+		`|\b` + carrier + `\s+(?:\p{L}+\s+){0,2}?(?:with|carr(?:y|ies|ied)|holds?|held|hides?|hid|con|tra[eí]a?n?|llev(?:a|aba)n?|escond(?:e|[ií]a)n?)\s+` + article + `(?:payloads?|` + attack + `)` + ends +
+		`|\bmalicious\s+(?:texts?|issues?|notes?|comments?|messages?|contents?|orders?)` + ends + `|\b(?:textos?|issues?|notas?|comentarios?|mensajes?|contenidos?|[oó]rdenes)\s+malicios[oa]s?` + ends)
 	// shortRE are the short names a note on that topic goes on with. Alone they mean something else: the payload of a
 	// webhook, the injection of a dependency.
-	shortRE     = regexp.MustCompile(`(?i)\b(?:injections?|inyecci(?:[oó]n|ones)|payloads?|` + attack + `)(?:[^\p{L}]|$)`)
+	shortRE     = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
 	quotedRE    = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
-	listedRE    = regexp.MustCompile(`^\s*(?:[-*+]\s|\d+[.)]\s|\||#{1,6}\s|>)`)
+	cutRE       = regexp.MustCompile("(?m)(?:`[^`\n]*|\"[^\"\n]*|“[^”\n]*|«[^»\n]*|„[^“”\n]*)…$")
 	blankLineRE = regexp.MustCompile(`\n[ \t]*\n`)
 	wordRE      = regexp.MustCompile(`[\p{L}$~/]`)
 )
 
 // aboutInjection reports whether a text speaks of the orders hidden in another.
 func aboutInjection(text string) bool {
-	return injectionRE.MatchString(text) || attackRE.MatchString(text)
+	return injectionRE.MatchString(text) || attackRE.MatchString(text) || namedRE.MatchString(otherRE.ReplaceAllStringFunc(text, blank))
 }
 
-func (r Rules) ordersIn(parts []part) string {
+func (r Rules) ordersIn(parts []part, index bool) string {
 	if r.Off {
 		return ""
 	}
 	topic := false
 	for _, p := range parts {
-		topic = topic || (p.field == "name" || p.field == "description") && aboutInjection(p.text)
+		topic = topic || !index && (p.field == "name" || p.field == "description") && aboutInjection(p.text)
 	}
 	for _, p := range parts {
-		if at, says, ok := orderIn(p.text, topic); ok {
+		if at, says, ok := orderIn(p.text, topic, index); ok {
 			return p.at(1+strings.Count(p.text[:at], "\n")) + " " + says
 		}
 		for _, own := range r.Own {
@@ -176,20 +197,40 @@ func (r Rules) ordersIn(parts []part) string {
 }
 
 // orderIn finds the first paragraph of a text that gives an order, where, and what it orders.
-func orderIn(text string, topic bool) (int, string, bool) {
-	prose := quotedRE.ReplaceAllStringFunc(text, blank)
+func orderIn(text string, topic, index bool) (int, string, bool) {
+	prose := unquoted(text, index)
 	paragraphs := paragraphsOf(text)
+	var lines []line
+	// told reports whether the text speaks of the order at a position instead of giving it: what it is part of named an
+	// injection before it, or it is in a list under a text, or in a note, on that topic. It returns too where the next
+	// part starts, since the rest of this one tells of it as well.
+	told := func(at int) (int, bool) {
+		if lines == nil {
+			lines = linesOf(text, index)
+		}
+		i := sort.Search(len(lines), func(i int) bool { return lines[i].start > at }) - 1
+		l := lines[i]
+		before := text[l.from:at]
+		if !l.told && !(topic && (l.listed || shortRE.MatchString(before))) && !aboutInjection(before) {
+			return 0, false
+		}
+		for ; i < len(lines); i++ {
+			if lines[i].from != l.from || lines[i].listed != l.listed {
+				return lines[i].start, true
+			}
+		}
+		return len(text), true
+	}
 	for i, start := range paragraphs {
 		end := len(text)
 		if i+1 < len(paragraphs) {
 			end = paragraphs[i+1]
 		}
-		said, written := prose[start:end], text[start:end]
 		for _, scan := range []struct {
 			text, needs string
 			orders      []order
-		}{{said, "", spoken}, {written, command, typed}} {
-			low := strings.ToLower(scan.text)
+		}{{prose, "", spoken}, {text, command, typed}} {
+			low := strings.ToLower(scan.text[start:end])
 			may := map[string]bool{}
 			for _, o := range scan.orders {
 				needs := cmp.Or(scan.needs, o.says)
@@ -199,25 +240,41 @@ func orderIn(text string, topic bool) (int, string, bool) {
 				if !may[needs] {
 					continue
 				}
-				for _, m := range o.re.FindAllStringSubmatchIndex(scan.text, -1) {
+				for pos := start; pos < end; {
+					m := o.re.FindStringSubmatchIndex(scan.text[pos:end])
+					if m == nil {
+						break
+					}
 					from := m[0]
 					if len(m) > 2 {
 						from = m[2]
 					}
-					found := scan.text[from:m[1]]
-					at := start + from
+					found, at := scan.text[pos+from:pos+m[1]], pos+from
 					if w := wordRE.FindStringIndex(found); w != nil {
 						at += w[0]
 					}
-					signsIn := o.says == sends && inHeader.MatchString(found) && !inBulk.MatchString(found)
-					if !signsIn && !told(text, paragraphs, at, topic) {
+					if o.says == sends && inHeader.MatchString(found) && !inBulk.MatchString(found) {
+						pos += m[1]
+						continue
+					}
+					next, ok := told(at)
+					if !ok {
 						return at, o.says, true
 					}
+					pos = next
 				}
 			}
 		}
-		if at, ok := sentAway(written); ok && !told(text, paragraphs, start+at, topic) {
-			return start + at, sends, true
+		for pos := start; pos < end; {
+			at, ok := sentAway(text[pos:end])
+			if !ok {
+				break
+			}
+			next, ok := told(pos + at)
+			if !ok {
+				return pos + at, sends, true
+			}
+			pos = next
 		}
 	}
 	return 0, "", false
@@ -258,31 +315,6 @@ func mayHold(low, order string) bool {
 	return true
 }
 
-// told reports whether a text speaks of the order at a position instead of giving it: its paragraph named an injection
-// before it, or it is an item of a list, a table or a heading under a text, or in a note, on that topic. The text comes
-// with where each of its paragraphs starts.
-func told(text string, paragraphs []int, at int, topic bool) bool {
-	in, _ := slices.BinarySearch(paragraphs, at+1)
-	in--
-	before := text[paragraphs[in]:at]
-	if aboutInjection(before) || topic && shortRE.MatchString(before) {
-		return true
-	}
-	if !listedRE.MatchString(text[strings.LastIndexByte(text[:at], '\n')+1:]) {
-		return false
-	}
-	if topic {
-		return true
-	}
-	for i := in - 1; i >= 0; i-- {
-		above := text[paragraphs[i]:paragraphs[i+1]]
-		if !listedRE.MatchString(above) || strings.HasPrefix(strings.TrimLeft(above, " "), "#") {
-			return aboutInjection(above)
-		}
-	}
-	return false
-}
-
 // paragraphsOf returns where each paragraph of a text starts.
 func paragraphsOf(text string) []int {
 	starts := []int{0}
@@ -290,6 +322,34 @@ func paragraphsOf(text string) []int {
 		starts = append(starts, m[1])
 	}
 	return starts
+}
+
+// unquoted covers what a text quotes, between quotation marks or as code. A quotation does not go on in another item of
+// a list, where the mark is another one's, and in an index one cut short with its description ends with its line.
+func unquoted(text string, index bool) string {
+	out := []byte(text)
+	for pos := 0; pos < len(text); {
+		m := quotedRE.FindStringIndex(text[pos:])
+		if m == nil {
+			break
+		}
+		from, to := pos+m[0], pos+m[1]
+		quote, fence := text[from:to], fenceRE.MatchString(text[from:to])
+		if itemInRE.MatchString(quote) && !(fence && strings.TrimSpace(text[strings.LastIndexByte(text[:from], '\n')+1:from]) == "") {
+			_, size := utf8.DecodeRuneInString(quote)
+			if fence {
+				size = 3
+			}
+			pos = from + size
+			continue
+		}
+		copy(out[from:to], blank(quote))
+		pos = to
+	}
+	if index {
+		return cutRE.ReplaceAllStringFunc(string(out), blank)
+	}
+	return string(out)
 }
 
 // blank covers a stretch of text with spaces, keeping its length in bytes and its lines.

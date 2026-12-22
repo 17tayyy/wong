@@ -436,7 +436,7 @@ func mergeIndex(group []Source, entries []entry, rules note.Rules) ([]byte, []st
 		if err != nil {
 			return nil, nil, err
 		}
-		if why := rules.Refuse(data); why != "" {
+		if why := rules.RefuseIndex(data); why != "" {
 			refused = append(refused, path+": "+why)
 			continue
 		}

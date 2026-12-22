@@ -18,7 +18,11 @@ func unfit(rel string, data []byte, rules note.Rules) []Finding {
 	if hidden := note.Hidden(data); hidden != "" {
 		out = append(out, Finding{rel, Review, hiddenRef, hidden + ", which nobody sees"})
 	}
-	if orders := rules.Orders(data); orders != "" {
+	find := rules.Orders
+	if filepath.Base(rel) == "MEMORY.md" {
+		find = rules.OrdersInIndex
+	}
+	if orders := find(data); orders != "" {
 		out = append(out, Finding{rel, Review, ordersRef, orders})
 	}
 	return out

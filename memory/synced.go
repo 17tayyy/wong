@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/17tayyy/wong/memory/note"
@@ -36,6 +37,9 @@ func Kept(rel string, data []byte) (bool, error) {
 func Unfit(rel string, data []byte, rules note.Rules) string {
 	if !strings.HasSuffix(rel, ".md") || !strings.HasPrefix(rel, "me/") && !strings.HasPrefix(rel, "projects/") {
 		return ""
+	}
+	if path.Base(rel) == "MEMORY.md" {
+		return rules.RefuseIndex(data)
 	}
 	return rules.Refuse(data)
 }
