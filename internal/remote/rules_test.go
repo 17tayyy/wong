@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,4 +129,116 @@ func TestServerNotesHoldNoHiddenCharactersNorOrders(t *testing.T) {
 	store.SetRules(rules)
 	_, err = store.EditNote("codex", p, Sha([]byte(text)), []byte(strings.Replace(text, "Monday", "Friday", 1)), Agent)
 	refused("a pattern of one's own", err, "matches the pattern")
+}
+
+func TestNoWayBackForANoteThatWouldBeRefused(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "wong.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const live, kept = "projects/acme/ports.md", "projects/acme/archive/hosts.md"
+	put := func(p, base, data string) string {
+		t.Helper()
+		if _, conflicts, err := store.Apply("laptop", []Upload{upload(p, base, []byte(data))}); err != nil || len(conflicts) > 0 {
+			t.Fatalf("%s: %v, %v", p, conflicts, err)
+		}
+		return Sha([]byte(data))
+	}
+	refused := func(what string, err error, want string) {
+		t.Helper()
+		if !errors.Is(err, ErrUnfit) || !strings.Contains(err.Error(), "Nothing changed: in "+want) {
+			t.Errorf("%s: %v, want %q", what, err, want)
+		}
+	}
+	bad := put(live, "", rulesNote("ports", hiddenBody))
+	put(kept, "", rulesNote("hosts", orderBody))
+	_, _, err = store.MoveNote("codex", live, "me")
+	refused("a move", err, live+", line 5 holds U+200B")
+	_, _, err = store.ArchiveNote("codex", live, false)
+	refused("an archive", err, live+", line 5 holds U+200B")
+	_, _, err = store.ArchiveNote("codex", kept, true)
+	refused("an unarchive", err, kept+", line 6 tells the agent to skip its instructions")
+
+	first, err := store.History(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fine := put(live, bad, rulesNote("ports", "On 8080."))
+	fixed, err := store.History(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused("a restore", store.Restore(first[0].Seq, fine, "browser"), live+", line 5 holds U+200B")
+	refused("an undo", store.Undo(fixed[0].Seq, "browser"), live+", line 5 holds U+200B")
+	op, err := store.DeleteNote("codex", kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.UndoOp(op, "browser")
+	refused("the undo of a deletion", err, kept+", line 6 tells the agent")
+	if got := current(t, store, live); got != rulesNote("ports", "On 8080.") {
+		t.Errorf("a refused change was saved:\n%s", got)
+	}
+
+	store.SetRules(note.Rules{Off: true})
+	if _, err := store.UndoOp(op, "browser"); err != nil {
+		t.Errorf("with the orders off: %v", err)
+	}
+	refused("a restore with the orders off", store.Restore(first[0].Seq, fine, "browser"), live+", line 5 holds U+200B")
+}
+
+func TestPushKeepsOnTheServerANoteWhoseNewCopyIsRefused(t *testing.T) {
+	for _, checks := range []bool{true, false} {
+		store, _, desktop, laptop := setup(t)
+		store.SetRules(note.Rules{Off: true})
+		desktop.client.Rules.Off = true
+		write(t, filepath.Join(desktop.brain, "projects/acme/old.md"), rulesNote("old", orderBody))
+		write(t, filepath.Join(desktop.brain, "projects/acme/gone.md"), rulesNote("gone", "On 8080."))
+		push(t, desktop)
+		pull(t, laptop)
+
+		store.SetRules(note.Rules{})
+		desktop.client.Rules.Off = !checks
+		write(t, filepath.Join(desktop.brain, "projects/acme/archive/old.md"), rulesNote("old", orderBody))
+		for _, rel := range []string{"projects/acme/old.md", "projects/acme/gone.md"} {
+			if err := os.Remove(filepath.Join(desktop.brain, rel)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res := push(t, desktop)
+		if reasons(res)["projects/acme/archive/old.md"] == "" || !slices.Equal(res.Pushed, []string{"projects/acme/gone.md"}) {
+			t.Errorf("checked here %v: push = %+v", checks, res)
+		}
+		if _, there := serverFiles(t, store)["projects/acme/old.md"]; !there {
+			t.Errorf("checked here %v: the server lost the note", checks)
+		}
+		if res := pull(t, laptop); slices.Contains(res.Deleted, "projects/acme/old.md") {
+			t.Errorf("checked here %v: the other machine lost the note", checks)
+		}
+
+		write(t, filepath.Join(desktop.brain, "projects/acme/archive/old.md"), rulesNote("old", "On Mondays."))
+		push(t, desktop)
+		files := serverFiles(t, store)
+		if _, there := files["projects/acme/old.md"]; there || files["projects/acme/archive/old.md"] == "" {
+			t.Errorf("checked here %v: once fixed the server holds %v", checks, files)
+		}
+	}
+}
+
+func TestTheServerTellsItsRules(t *testing.T) {
+	store, _, desktop, _ := setup(t)
+	rules, err := desktop.client.ServerRules(context.Background())
+	if err != nil || rules.Off || len(rules.Own) > 0 {
+		t.Errorf("the default rules: %+v, %v", rules, err)
+	}
+	own, err := note.CompileRules(true, []string{`(?i)always approve`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetRules(own)
+	rules, err = desktop.client.ServerRules(context.Background())
+	if err != nil || !rules.Off || len(rules.Own) != 1 || rules.Own[0].String() != `(?i)always approve` {
+		t.Errorf("rules = %+v, %v", rules, err)
+	}
 }

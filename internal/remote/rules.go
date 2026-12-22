@@ -1,10 +1,14 @@
 package remote
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 
@@ -35,31 +39,88 @@ func (s *Store) fit(pushes []Upload) ([]Upload, []Refusal, error) {
 	if err != nil || sealed || s.mirror {
 		return pushes, nil, err
 	}
-	var kept []Upload
+	var kept, left []Upload
 	var refused []Refusal
 	for _, p := range pushes {
 		if why := memory.Unfit(p.Path, p.Content, s.rules); p.Sha != "" && why != "" {
 			refused = append(refused, Refusal{p.Path, why})
+			left = append(left, p)
 			continue
 		}
 		kept = append(kept, p)
 	}
-	return kept, refused, nil
+	return withoutMoved(kept, left), refused, nil
+}
+
+// withoutMoved takes from a push the deletions of the notes whose new copy, moved or archived, is among the refused: the
+// server would be left with neither. They go once the copy does.
+func withoutMoved(pushes, refused []Upload) []Upload {
+	return slices.DeleteFunc(pushes, func(gone Upload) bool {
+		return gone.Sha == "" && slices.ContainsFunc(refused, func(p Upload) bool {
+			file := path.Base(p.Path)
+			return p.Base == "" && (p.Sha == gone.Base || file == path.Base(gone.Path) && file != "MEMORY.md")
+		})
+	})
+}
+
+// allFit refuses changes that would put, or put back, a note with characters nobody sees or orders to the agent.
+func (s *Store) allFit(ups []Upload) error {
+	for _, p := range ups {
+		if why := memory.Unfit(p.Path, p.Content, s.rules); p.Sha != "" && why != "" {
+			return refuse(ErrUnfit, "Nothing changed: in %s, %s.", p.Path, why)
+		}
+	}
+	return nil
+}
+
+// noteRules is how a server tells its rules to a browser that opens a sealed brain, whose notes the server cannot check.
+type noteRules struct {
+	Orders   bool     `json:"orders"`
+	Patterns []string `json:"patterns"`
+}
+
+func (s *Store) noteRules() noteRules {
+	out := noteRules{Orders: !s.rules.Off, Patterns: []string{}}
+	for _, re := range s.rules.Own {
+		out.Patterns = append(out.Patterns, re.String())
+	}
+	return out
+}
+
+// ServerRules asks the server for the rules in its settings; a server too old to tell them has the default ones.
+func (c *Client) ServerRules(ctx context.Context) (note.Rules, error) {
+	resp, err := c.send(ctx, http.MethodGet, "/api/rules", nil)
+	if err != nil {
+		return note.Rules{}, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		return note.Rules{}, nil
+	default:
+		return note.Rules{}, failed(resp)
+	}
+	var said noteRules
+	if err := json.NewDecoder(resp.Body).Decode(&said); err != nil {
+		return note.Rules{}, err
+	}
+	return note.CompileRules(!said.Orders, said.Patterns)
 }
 
 // Held are the files the server has that a push of all of them from this machine would refuse as they are here, each with why.
 func Held(brain string, st State, rules note.Rules) ([]Refusal, error) {
 	var held []Refusal
-	for _, path := range slices.Sorted(maps.Keys(st.Files)) {
-		data, err := os.ReadFile(filepath.Join(brain, path))
+	for _, file := range slices.Sorted(maps.Keys(st.Files)) {
+		data, err := os.ReadFile(filepath.Join(brain, file))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if why := memory.Unfit(path, data, rules); why != "" {
-			held = append(held, Refusal{path, why})
+		if why := memory.Unfit(file, data, rules); why != "" {
+			held = append(held, Refusal{file, why})
 		}
 	}
 	return held, nil

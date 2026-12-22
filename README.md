@@ -324,20 +324,23 @@ shelf, before it takes it:
 
 The check is a fixed list of patterns in English and Spanish, not a model: it stops the
 known ways to say it, not every way. A note may talk about these orders. Text between
-quotation marks or as code is not taken as an order, nor are the examples of a note on
-prompt injection. A command that sends out your environment or a file of secrets is, as
-code too.
+quotation marks or as code is not taken as an order, nor are the examples of a note that
+names prompt injection, or an attack on the agent, as its subject. A command that sends out
+your environment or a file of secrets is one as code too, except in such an example.
 
 It runs when an agent writes a note in the brain's folder, in `wong note write`, over MCP,
-in the dashboard, on import, and on a push: on your machine first, and on the server for
-each file it gets. A refused note that an agent already wrote in the folder stays there,
-and does not leave the machine. A sealed brain is only checked on your machines, since the
-server cannot read it, and `wong keys seal` waits until the notes the server already holds
-pass. `wong check` lists the notes already in the brain that would not pass, and changes
-none.
+in the dashboard, on import, when a note is moved, archived or brought back from the
+history, and on a push: on your machine first, and on the server for each file it gets. A
+refused note that an agent already wrote in the folder stays there, and does not leave the
+machine; if it was moved there by hand, the server keeps the old copy meanwhile. A sealed
+brain is only checked on your machines, since the server cannot read it, and `wong keys
+seal` waits until the notes the server already holds pass. What a pull brings is not
+checked again. `wong check` lists the notes, archived ones and `MEMORY.md` included,
+already in the brain that would not pass, and changes none.
 
 `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
-machine and on the server. The first one cannot be turned off.
+machine and on the server. A browser that opens a sealed brain follows the server's. The
+first check cannot be turned off.
 
 ```yaml
 injection:

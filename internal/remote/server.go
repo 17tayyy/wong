@@ -161,6 +161,9 @@ func Handler(brains Brains, log *slog.Logger, hooks Webhooks) http.Handler {
 		log.Info("push", "machine", s.Who(), "accepted", len(accepted), "conflicts", len(conflicts), "refused", len(refused))
 		writeJSON(w, pushResponse{Accepted: accepted, Conflicts: conflicts, Refused: refused})
 	}))
+	mux.HandleFunc("GET /api/rules", metered(func(w http.ResponseWriter, _ *http.Request, s Session) {
+		writeJSON(w, s.Store.noteRules())
+	}))
 	mux.HandleFunc("GET /api/standing", metered(func(w http.ResponseWriter, _ *http.Request, s Session) {
 		st, err := s.Store.Standing()
 		if err != nil {

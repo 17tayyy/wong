@@ -525,6 +525,9 @@ func (s *Store) MoveNote(machine, ref, to string) (string, string, error) {
 		return "", "", err
 	}
 	ups := []Upload{upload(target, "", data), upload(f.Path, f.Sha, nil)}
+	if err := s.allFit([]Upload{{Path: f.Path, Sha: f.Sha, Content: f.Content}}); err != nil {
+		return "", "", err
+	}
 	if up, ok := b.index(from, ups, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
 		ups = append(ups, up)
 	}
@@ -561,6 +564,9 @@ func (s *Store) ArchiveNote(machine, ref string, back bool) (string, string, err
 		return "", "", refuse(ErrTaken, "There is already a note at %s. Rename one of them first.", target)
 	}
 	ups := []Upload{{Path: target, Sha: f.Sha, Content: f.Content, Modified: f.Modified}, upload(f.Path, f.Sha, nil)}
+	if err := s.allFit([]Upload{{Path: f.Path, Sha: f.Sha, Content: f.Content}}); err != nil {
+		return "", "", err
+	}
 	if up, ok := b.index(from, ups, func(s string) string { return brain.WithoutIndexEntry(s, file) }); ok {
 		ups = append(ups, up)
 	}

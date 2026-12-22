@@ -167,7 +167,11 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	var pushes []Upload
+	var pushes, left []Upload
+	hold := func(path, sha, why string) {
+		res.Refused = append(res.Refused, Refusal{path, why})
+		left = append(left, Upload{Path: path, Base: st.Files[path], Sha: sha})
+	}
 	for path, sha := range local {
 		if _, waiting := st.Conflicts[path]; waiting || sha == st.Files[path] || kept[path] {
 			continue
@@ -177,15 +181,15 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 			return res, err
 		}
 		if _, err := Kept(path, data); err != nil {
-			res.Refused = append(res.Refused, Refusal{path, err.Error()})
+			hold(path, sha, err.Error())
 			continue
 		}
 		if leak := Leaks(path, data); leak != "" {
-			res.Refused = append(res.Refused, Refusal{path, leak})
+			hold(path, sha, leak)
 			continue
 		}
 		if why := memory.Unfit(path, data, c.Rules); why != "" && !c.Mirror {
-			res.Refused = append(res.Refused, Refusal{path, why})
+			hold(path, sha, why)
 			continue
 		}
 		info, err := os.Stat(filepath.Join(brain, path))
@@ -209,6 +213,7 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 			pushes = append(pushes, Upload{Path: path, Base: synced})
 		}
 	}
+	pushes = withoutMoved(pushes, left)
 	keptNow := slices.Sorted(maps.Keys(kept))
 	changed = changed || !slices.Equal(keptNow, st.Local)
 	st.Local = keptNow

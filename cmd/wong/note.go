@@ -120,6 +120,22 @@ func newNoteSearchCmd(brainDir *string) *cobra.Command {
 	return cmd
 }
 
+// fitToMove refuses to move or archive a note that would be refused if it were written now.
+func fitToMove(brainDir, rel string) error {
+	rules, err := noteRules()
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(filepath.Join(brainDir, rel))
+	if err != nil {
+		return err
+	}
+	if why := rules.Refuse(data); why != "" {
+		return fmt.Errorf("%s stays where it is: %s; if you are an agent, tell the user so, with this reason", rel, why)
+	}
+	return nil
+}
+
 // newNoteArchiveCmd puts a note in its shelf's archive, or with back, takes it out.
 func newNoteArchiveCmd(brainDir *string, back bool) *cobra.Command {
 	use, short, move, done := "archive <note>", "Keep a note that is no longer needed out of the way: out of MEMORY.md, check, the hooks and search", brain.Archive, "archived"
@@ -137,6 +153,9 @@ func newNoteArchiveCmd(brainDir *string, back bool) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rel, err := brain.Resolve(*brainDir, args[0])
 			if err != nil {
+				return err
+			}
+			if err := fitToMove(*brainDir, rel); err != nil {
 				return err
 			}
 			dest, err := move(*brainDir, rel)
@@ -336,6 +355,9 @@ func newNoteMoveCmd(brainDir *string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rel, err := brain.Resolve(*brainDir, args[0])
 			if err != nil {
+				return err
+			}
+			if err := fitToMove(*brainDir, rel); err != nil {
 				return err
 			}
 			dest, err := brain.Move(*brainDir, rel, to)
