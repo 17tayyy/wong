@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-2a78d6" alt="License: AGPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2a78d6" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27">
   <img src="https://img.shields.io/badge/Claude_Code-plugin-eb6834" alt="Claude Code plugin">
   <img src="https://img.shields.io/badge/MCP-server-1baf7a" alt="MCP server">
@@ -513,5 +513,5 @@ end-to-end encrypted, is in beta. Next: teams.
 
 ## License
 
-[AGPL-3.0](LICENSE). Running wong for yourself or your team is free; a modified wong
-offered as a service must publish its source.
+[Apache-2.0](LICENSE). Anyone can use, modify and redistribute wong, commercially too,
+under its terms.
