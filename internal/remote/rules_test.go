@@ -238,6 +238,34 @@ func TestAnIndexIsLookedAtLineByLine(t *testing.T) {
 	}
 }
 
+func TestHeldCountsTheNotesMovedHere(t *testing.T) {
+	brain := t.TempDir()
+	bad, fine := rulesNote("old", orderBody), rulesNote("old", "On 8080.")
+	st := State{Files: map[string]string{"projects/acme/old.md": Sha([]byte(fine)), "projects/acme/ports.md": Sha([]byte(bad)), "projects/acme/gone.md": Sha([]byte("gone")), "me/tone.md": Sha([]byte(fine))}}
+	write(t, filepath.Join(brain, "me/tone.md"), fine)
+	write(t, filepath.Join(brain, "projects/acme/archive/old.md"), bad)
+	write(t, filepath.Join(brain, "projects/acme/hosts.md"), bad)
+	write(t, filepath.Join(brain, "projects/acme/new.md"), rulesNote("new", orderBody))
+	paths := func(rules note.Rules) []string {
+		t.Helper()
+		held, err := Held(brain, st, rules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range held {
+			out = append(out, r.Path)
+		}
+		return out
+	}
+	if got, want := paths(note.Rules{}), []string{"projects/acme/archive/old.md", "projects/acme/hosts.md"}; !slices.Equal(got, want) {
+		t.Errorf("held = %v, want %v", got, want)
+	}
+	if got := paths(note.Rules{Off: true}); len(got) > 0 {
+		t.Errorf("with the orders off, held = %v", got)
+	}
+}
+
 func TestTheServerTellsItsRules(t *testing.T) {
 	store, _, desktop, _ := setup(t)
 	rules, err := desktop.client.ServerRules(context.Background())

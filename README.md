@@ -336,9 +336,9 @@ history, and on a push: on your machine first, and on the server for each file i
 refused note that an agent already wrote in the folder stays there, and does not leave the
 machine; if it was moved there by hand, the server keeps the old copy meanwhile. A sealed
 brain is only checked on your machines, since the server cannot read it, and `wong keys
-seal` waits until the notes the server already holds pass. What a pull brings is not
-checked again. `wong check` lists the notes, archived ones and `MEMORY.md` included,
-already in the brain that would not pass, and changes none.
+seal` waits until the notes the server already holds pass, the ones you moved included.
+What a pull brings is not checked again. `wong check` lists the notes, archived ones and
+`MEMORY.md` included, already in the brain that would not pass, and changes none.
 
 `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
 machine and on the server. A browser that opens a sealed brain follows the server's. The

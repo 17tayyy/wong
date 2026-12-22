@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"maps"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/17tayyy/wong/memory"
 	"github.com/17tayyy/wong/memory/note"
@@ -56,11 +56,15 @@ func (s *Store) fit(pushes []Upload) ([]Upload, []Refusal, error) {
 // server would be left with neither. They go once the copy does.
 func withoutMoved(pushes, refused []Upload) []Upload {
 	return slices.DeleteFunc(pushes, func(gone Upload) bool {
-		return gone.Sha == "" && slices.ContainsFunc(refused, func(p Upload) bool {
-			file := path.Base(p.Path)
-			return p.Base == "" && (p.Sha == gone.Base || file == path.Base(gone.Path) && file != "MEMORY.md")
-		})
+		return gone.Sha == "" && slices.ContainsFunc(refused, func(p Upload) bool { return movedTo(gone, p) })
 	})
+}
+
+// movedTo reports whether a file the server does not have is the new copy of one that is gone from its place: it holds
+// the same, or it has the same name.
+func movedTo(gone, p Upload) bool {
+	file := path.Base(p.Path)
+	return p.Base == "" && (p.Sha == gone.Base || file == path.Base(gone.Path) && file != "MEMORY.md")
 }
 
 // allFit refuses changes that would put, or put back, a note with characters nobody sees or orders to the agent.
@@ -108,12 +112,15 @@ func (c *Client) ServerRules(ctx context.Context) (note.Rules, error) {
 	return note.CompileRules(!said.Orders, said.Patterns)
 }
 
-// Held are the files the server has that a push of all of them from this machine would refuse as they are here, each with why.
+// Held are the files the server has that a push of all of them from this machine would refuse as they are here, each with
+// why, and the new copies of the ones moved or archived here that it would refuse too.
 func Held(brain string, st State, rules note.Rules) ([]Refusal, error) {
 	var held []Refusal
-	for _, file := range slices.Sorted(maps.Keys(st.Files)) {
+	var gone []Upload
+	for file, sha := range st.Files {
 		data, err := os.ReadFile(filepath.Join(brain, file))
 		if errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, Upload{Path: file, Base: sha})
 			continue
 		}
 		if err != nil {
@@ -123,6 +130,26 @@ func Held(brain string, st State, rules note.Rules) ([]Refusal, error) {
 			held = append(held, Refusal{file, why})
 		}
 	}
+	if len(gone) > 0 {
+		local, kept, err := walk(brain, Sha)
+		if err != nil {
+			return nil, err
+		}
+		for file, sha := range local {
+			p := Upload{Path: file, Base: st.Files[file], Sha: sha}
+			if kept[file] || !slices.ContainsFunc(gone, func(g Upload) bool { return movedTo(g, p) }) {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(brain, file))
+			if err != nil {
+				return nil, err
+			}
+			if why := memory.Unfit(file, data, rules); why != "" {
+				held = append(held, Refusal{file, why})
+			}
+		}
+	}
+	slices.SortFunc(held, func(a, b Refusal) int { return strings.Compare(a.Path, b.Path) })
 	return held, nil
 }
 

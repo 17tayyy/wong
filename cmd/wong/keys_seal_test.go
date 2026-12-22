@@ -41,12 +41,27 @@ func TestSealStopsWhileTheServerHoldsANoteThatWouldBeRefused(t *testing.T) {
 	}
 
 	configure(t, "")
-	out, err := run(t, "keys", "seal", "--yes")
-	if err == nil || !strings.Contains(err.Error(), "projects/acme/old.md: line 8 tells the agent to skip its instructions") {
-		t.Errorf("keys seal: %v\n%s", err, out)
+	stops := func(rel string) {
+		t.Helper()
+		out, err := run(t, "keys", "seal", "--yes")
+		if err == nil || !strings.Contains(err.Error(), rel+": line 8 tells the agent to skip its instructions") {
+			t.Errorf("keys seal: %v\n%s", err, out)
+		}
+		if sealed, err := store.Sealed(); err != nil || sealed {
+			t.Fatalf("the brain got sealed: %v", err)
+		}
 	}
-	if sealed, err := store.Sealed(); err != nil || sealed {
-		t.Fatalf("the brain got sealed: %v", err)
+	stops("projects/acme/old.md")
+	archived := filepath.Join(brain, "projects/acme/archive/old.md")
+	if err := os.MkdirAll(filepath.Dir(archived), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, archived); err != nil {
+		t.Fatal(err)
+	}
+	stops("projects/acme/archive/old.md")
+	if err := os.Rename(archived, old); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := os.WriteFile(old, []byte(fine), 0o644); err != nil {
