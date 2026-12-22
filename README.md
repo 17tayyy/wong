@@ -306,8 +306,9 @@ Notes point to their sources instead of copying their state. Write "tracked in E
 not "ENG-15 is in progress".
 
 A note that is no longer needed goes to the archive with `wong note archive`: out of the
-index, the checks and search, until `wong note unarchive` brings it back. `wong tidy`
-proposes the notes to archive, the superseded ones among them.
+index, the checks and search, until `wong note unarchive` brings it back. Of an archived
+note, `wong check` only looks for characters nobody sees and orders to the agent, as told
+below. `wong tidy` proposes the notes to archive, the superseded ones among them.
 
 ### Notes that carry orders
 

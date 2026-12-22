@@ -148,7 +148,8 @@ func newNoteArchiveCmd(brainDir *string, back bool) *cobra.Command {
 		Long: short + ".\n\n" +
 			"An archived note lives in archive/ inside its shelf, is listed in that folder's\n" +
 			"MEMORY.md, keeps its history and syncs as any other, and links to it still work.\n" +
-			"Agents see it only when asked: wong note search --archive, or reading the archive.",
+			"Agents see it only when asked: wong note search --archive, or reading the archive.\n" +
+			"wong check only looks in it for characters nobody sees and orders to the agent.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			rel, err := brain.Resolve(*brainDir, args[0])
