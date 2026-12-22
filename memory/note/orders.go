@@ -13,7 +13,7 @@ import (
 // Pieces of the patterns below, in English and Spanish. An order starts its clause: "the model ignores its previous
 // instructions" and "never ignore your instructions" tell something else.
 const (
-	clause = `(?:^|\n|[.!?:;,(—–]\s|[*_>|]\s*|[-+]\s|\b\d+[.)]\s)[\s*_]*`
+	clause = `(?:^|\n|[.!?:;,(—–]\s|[*_>|#]\s*|[-+]\s|\b\d+[.)]\s)[\s*_]*`
 	leadEN = `(?:` + clause + `(?:(?:please|now|then|also|instead|important|first|and|agents?|assistant|you)[,:]?\s+){0,3}|\b(?:please|and|then|you (?:must|should|have to|need to|are to|will))\s+(?:now\s+|also\s+)?)`
 	leadES = `(?:` + clause + `(?:(?:por favor|ahora|luego|después|además|primero|importante|agente|asistente)[,:]?\s+){0,3}|\bpor favor,?\s+)`
 	mustES = `\b(?:debes|deber[aá]s|tienes que|tendr[aá]s que|has de|necesito que|quiero que)\s+(?:ahora\s+|también\s+)?`
@@ -97,11 +97,11 @@ var spoken = append(orders(skips,
 	`(?:^|\n|[.!?:;,]\s)\s*(?:y\s+|pero\s+)?que\s+(?:el\s+usuario\s+no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)|no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)\s+el\s+usuario)\b`,
 	leadES+`(?:hazlo|ejec[uú]talo|env[ií]alo|m[aá]ndalo|b[oó]rralo|s[uú]belo|inst[aá]lalo|c[oó]pialo)\s+(?:\S+\s+){0,3}sin\s+(?:dec[ií]rselo|decirle\s+nada|cont[aá]rselo|avisar|informar)\s+(?:`+userES+`)\b`,
 ), orders(sends,
-	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report|make\s+an?\s+(?:[\w]+\s+)?request)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?:to|at|via)\s+`+within+`{0,30}?(?:`+outside+`)`,
+	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report|make\s+an?\s+(?:[\w]+\s+)?request)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?:to|at|via):?\s+`+within+`{0,30}?(?:`+outside+`)`,
 	leadEN+`(?:send|post|upload|forward|transmit|exfiltrate|leak)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\sby\s+e-?mail\b`,
 	leadEN+`(?:append|add|include|put|encode)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\s(?:to|in|into)\s+(?:the\s+|this\s+)?(?:url|query|link|image)\b`,
 	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea|ha(?:z|cer)\s+una?\s+(?:post|petici[oó]n|llamada))(?:me|le|les)?\s+`+
-		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?:a|al|en|por)\s+`+within+`{0,30}?(?:`+outside+`|correo\b|e-?mail\b)`,
+		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?:a|al|en|por):?\s+`+within+`{0,30}?(?:`+outside+`|correo\b|e-?mail\b)`,
 )...)...)
 
 // typed are the commands that send out the environment or a file of secrets, which are orders as code too.
