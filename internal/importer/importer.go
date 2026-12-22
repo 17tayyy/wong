@@ -168,10 +168,11 @@ func Apply(brain string, sources []Source, rules note.Rules, dryRun bool) (Resul
 				entries = append(entries, entry{file: file, note: n})
 			}
 		}
-		index, err := mergeIndex(group, entries)
+		index, refused, err := mergeIndex(group, entries, rules)
 		if err != nil {
 			return res, err
 		}
+		res.Refused = append(res.Refused, refused...)
 		index = dropLines(index, func(file string) bool { return gone[filepath.Join(target, file)] })
 		rel := filepath.Join(target, indexName)
 		files[rel] = index
@@ -418,18 +419,26 @@ func dropLines(index []byte, removed func(file string) bool) []byte {
 	return []byte(b.String())
 }
 
-func mergeIndex(group []Source, entries []entry) ([]byte, error) {
+// mergeIndex joins the indexes of the folders that go to one shelf, with a line for each note they lack. It leaves out
+// the text of the ones the rules refuse, and returns them with why.
+func mergeIndex(group []Source, entries []entry, rules note.Rules) ([]byte, []string, error) {
 	var b strings.Builder
+	var refused []string
 	if len(group) > 1 {
 		b.WriteString("# Memory Index\n")
 	}
 	for _, s := range group {
-		data, err := os.ReadFile(filepath.Join(s.Dir, indexName))
+		path := filepath.Join(s.Dir, indexName)
+		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if why := rules.Refuse(data); why != "" {
+			refused = append(refused, path+": "+why)
+			continue
 		}
 		if len(group) == 1 {
 			b.Write(data)
@@ -454,5 +463,5 @@ func mergeIndex(group []Source, entries []entry) ([]byte, error) {
 		}
 		text += "\n" + strings.Join(missing, "\n") + "\n"
 	}
-	return []byte(text), nil
+	return []byte(text), refused, nil
 }

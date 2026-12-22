@@ -87,7 +87,8 @@ type checker struct {
 	issues  map[string]Issue
 	cache   *Cache
 	ref     string
-	// broken are the notes that do not parse, which the rest of the check leaves out.
+	// broken is what is wrong with the files the rest of the check leaves out: the notes that do not parse, the archived
+	// ones and each MEMORY.md.
 	broken []Finding
 	rules  note.Rules
 }
@@ -190,47 +191,62 @@ func (c *checker) load(brain, project, only string) ([]loaded, error) {
 	}
 	var notes []loaded
 	for _, abs := range dirs {
+		dir, _ := filepath.Rel(brain, abs)
+		wanted := func(rel string) bool {
+			return (project == "" || dir == filepath.Join("projects", project)) && (only == "" || rel == only)
+		}
 		archived, err := filepath.Glob(filepath.Join(abs, "archive", "*.md"))
 		if err != nil {
 			return nil, err
 		}
 		for _, path := range archived {
-			if n, err := note.Load(path); err == nil && filepath.Base(path) != "MEMORY.md" {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if rel := filepath.Join(dir, "archive", filepath.Base(path)); wanted(rel) {
+				c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+			}
+			if n, err := note.Parse(data); err == nil && filepath.Base(path) != "MEMORY.md" {
 				c.names[n.Name] = true
 				c.names[strings.TrimSuffix(filepath.Base(path), ".md")] = true
 			}
 		}
-		dir, _ := filepath.Rel(brain, abs)
 		paths, err := filepath.Glob(filepath.Join(abs, "*.md"))
 		if err != nil {
 			return nil, err
 		}
 		for _, path := range paths {
+			rel := filepath.Join(dir, filepath.Base(path))
+			data, err := os.ReadFile(path)
 			if filepath.Base(path) == "MEMORY.md" {
+				if err == nil && wanted(rel) {
+					c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+				}
 				continue
 			}
-			data, err := os.ReadFile(path)
 			if err != nil {
-				return nil, err
+				c.broken = append(c.broken, Finding{rel, Stale, "format", "the note does not parse: " + err.Error()})
+				continue
 			}
 			n, err := note.Parse(data)
 			if err != nil {
-				rel := filepath.Join(dir, filepath.Base(path))
 				c.broken = append(c.broken, Finding{rel, Stale, "format", fmt.Sprintf("the note does not parse: %s: %v", path, err)})
-				c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+				if wanted(rel) {
+					c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+				}
 				continue
 			}
 			info, err := os.Stat(path)
 			if err != nil {
 				return nil, err
 			}
-			rel := filepath.Join(dir, filepath.Base(path))
 			c.names[n.Name] = true
 			c.names[strings.TrimSuffix(filepath.Base(path), ".md")] = true
 			for _, t := range n.Tags {
 				c.tags[t]++
 			}
-			if project != "" && dir != filepath.Join("projects", project) || only != "" && rel != only {
+			if !wanted(rel) {
 				continue
 			}
 			l := newLoaded(rel, n, info.ModTime())

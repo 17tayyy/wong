@@ -1,6 +1,11 @@
 package check
 
-import "github.com/17tayyy/wong/memory/note"
+import (
+	"os"
+	"path/filepath"
+
+	"github.com/17tayyy/wong/memory/note"
+)
 
 const (
 	hiddenRef = "hidden character"
@@ -17,6 +22,15 @@ func unfit(rel string, data []byte, rules note.Rules) []Finding {
 		out = append(out, Finding{rel, Review, ordersRef, orders})
 	}
 	return out
+}
+
+// UnfitFile is the same for one file of the brain, such as a MEMORY.md, which has nothing to find when it is not there.
+func UnfitFile(brain, rel string, rules note.Rules) []Finding {
+	data, err := os.ReadFile(filepath.Join(brain, rel))
+	if err != nil {
+		return nil
+	}
+	return unfit(rel, data, rules)
 }
 
 // Unfit reports whether a finding is something a note is refused for: characters nobody sees, or orders to the agent.
