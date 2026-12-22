@@ -17,10 +17,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/reminder"
 )
 
 type browser struct {
@@ -398,6 +400,9 @@ func TestWebhooksPage(t *testing.T) {
 	_, body := b.get("/webhooks")
 	if !strings.Contains(body, srv.URL+"/hooks/bob/github") || !strings.Contains(body, srv.URL+"/hooks/bob/linear") || strings.Contains(body, "WONG_GITHUB_SECRET") || strings.Count(body, `<span class="pill gray">Off</span>`) != 2 {
 		t.Fatalf("an account's webhooks page:\n%s", body)
+	}
+	if !strings.Contains(body, "Let me select individual events: Pushes and Issues") {
+		t.Error("the page does not say to pick the issues events, which the reminders wait for")
 	}
 	if code, body := b.post("/webhooks/github", url.Values{"do": {"generate"}}, srv.URL); code != http.StatusOK || !strings.Contains(body, "A new secret is ready") {
 		t.Errorf("make a secret: %d", code)
@@ -815,6 +820,20 @@ func TestThisWeek(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("the week lacks %q", want)
 		}
+	}
+}
+
+func TestThisWeekLeavesTheRemindersOut(t *testing.T) {
+	store, b := signedIn(t)
+	r, err := reminder.New("Delete the old note", "acme", "", "", reminder.ByUser, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveReminder("codex", r); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := b.get("/week"); !strings.Contains(body, `<p class="tally">3 changes to 3 notes from desktop: 3 new.</p>`) || strings.Contains(body, r.ID) {
+		t.Errorf("the week takes a reminder for a note:\n%s", body)
 	}
 }
 

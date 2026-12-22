@@ -9,7 +9,7 @@
   <section class="part" id="{{.ID}}" aria-labelledby="{{.ID}}-h">
     <h2 id="{{.ID}}-h">{{.Name}}{{if or .Secret .Env .Linked}}<span class="pill green">On</span>{{else}}<span class="pill gray">Off</span>{{end}}</h2>
     {{if and .App (eq .ID "github")}}
-    <p class="desc">Install wong's GitHub App on your account or organization and pick the repos. wong reads pushes to the default branch and new <code>v*</code> tags, and checks each pull request: it says how many notes cite files the pull request removes or moves, and how many pitfalls are noted on files it changes, never which notes.</p>
+    <p class="desc">Install wong's GitHub App on your account or organization and pick the repos. wong reads pushes to the default branch, new <code>v*</code> tags and the issues that close, and checks each pull request: it says how many notes cite files the pull request removes or moves, and how many pitfalls are noted on files it changes, never which notes.</p>
     {{if .Linked}}
     <div class="props">
       {{range .Linked}}
@@ -24,7 +24,7 @@
       <a class="btn{{if not .Linked}} primary{{end}}" href="{{.InstallURL}}">{{icon "plus"}}{{if .Linked}}Install on another account{{else}}Connect GitHub{{end}}</a>
       <a class="btn ghost" href="/webhooks/github/link">Link an installation you already have</a>
     </div>
-    <p class="part-note">GitHub sends pushes only to apps allowed to read a repo's code: wong reads the list of files of each push and pull request, never what they hold. On an end-to-end encrypted brain, a pull request's check waits until one of your machines syncs, since only they can read the notes.</p>
+    <p class="part-note">GitHub sends pushes only to apps allowed to read a repo's code: wong reads the list of files of each push and pull request, never what they hold. On an end-to-end encrypted brain, a pull request's check waits until one of your machines syncs, since only they can read the notes. An app made before wong had reminders does not hear of issues: give it the Issues permission, read-only, and the Issues event in its settings on GitHub, and accept the change where it is installed.</p>
     <details class="manual"><summary>{{icon "chevron-right"}}Or add a webhook to each repo by hand</summary>{{template "manual" .}}</details>
     {{else if .App}}
     <p class="desc">Let wong read your Linear workspace. The issues that close reach wong with no webhook to set up, and your machines check the issues notes cite with Linear's own token, so they need no <code>LINEAR_API_KEY</code>.</p>
@@ -54,7 +54,7 @@
 
 {{define "manual"}}
     {{if eq .ID "github"}}
-    <p class="desc">In each repo, Settings → Webhooks → Add webhook, with these values. wong reads pushes to the default branch and new <code>v*</code> tags.</p>
+    <p class="desc">In each repo, Settings → Webhooks → Add webhook, with these values. wong reads pushes to the default branch, new <code>v*</code> tags and the issues that close, for the reminders that wait for one.</p>
     {{else}}
     <p class="desc">In Linear, Settings → API → Webhooks → New webhook, with these values. wong reads the issues that close.</p>
     {{end}}
@@ -62,7 +62,7 @@
       <div class="prop"><span class="k">{{icon "link"}}{{if eq .ID "github"}}Payload URL{{else}}URL{{end}}</span><span class="v"><code class="chip">{{.URL}}</code></span></div>
       {{if eq .ID "github"}}
       <div class="prop"><span class="k">{{icon "code"}}Content type</span><span class="v"><code class="chip">application/json</code></span></div>
-      <div class="prop"><span class="k">{{icon "list-filter"}}Events</span><span class="v">Just the push event</span></div>
+      <div class="prop"><span class="k">{{icon "list-filter"}}Events</span><span class="v">Let me select individual events: Pushes and Issues</span></div>
       {{else}}
       <div class="prop"><span class="k">{{icon "list-filter"}}Events</span><span class="v">Issues</span></div>
       {{end}}

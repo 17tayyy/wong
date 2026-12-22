@@ -115,7 +115,7 @@ func TestLegacyClient(t *testing.T) {
 		t.Errorf("an unknown version was not answered with the latest legacy one: %v", out)
 	}
 	_, out = c.post(`{"jsonrpc":"2.0","id":3,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": "2025-06-18"})
-	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 9 {
+	if tools := out["result"].(map[string]any)["tools"].([]any); len(tools) != 12 {
 		t.Errorf("tools/list = %d tools", len(tools))
 	}
 	if code, _ := c.post(`{"jsonrpc":"2.0","id":4,"method":"tools/list"}`, map[string]string{"MCP-Protocol-Version": "1999-01-01"}); code != http.StatusBadRequest {

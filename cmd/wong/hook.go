@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/17tayyy/wong/internal/github"
 	"github.com/17tayyy/wong/internal/local"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/hook"
@@ -77,6 +78,7 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			if c := linearClient(cmd.Context(), *brain, cmd.ErrOrStderr()); c != nil {
 				env.Tracker = c
 			}
+			env.GitHub = github.New()
 			client, err := remoteClient(5 * time.Second)
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)

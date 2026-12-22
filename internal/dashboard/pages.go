@@ -20,6 +20,7 @@ import (
 	brainfs "github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/reminder"
 )
 
 type page struct {
@@ -805,7 +806,7 @@ func (d *Dashboard) week(w http.ResponseWriter, r *http.Request, machine string)
 			return
 		}
 		for _, c := range changes {
-			if c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
+			if _, isReminder := reminder.IDOf(c.Path); isReminder || c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
 				continue
 			}
 			i, ok := byPath[c.Path]

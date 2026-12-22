@@ -36,10 +36,17 @@ type Tracker interface {
 	Issues(ctx context.Context, ids []string) (map[string]Issue, error)
 }
 
+// IssueReader reads where issues stand, by their refs.
+type IssueReader interface {
+	Issues(ctx context.Context, refs []string) (map[string]Issue, error)
+}
+
 type Options struct {
 	Brain   string
 	Repos   map[string][]string
 	Tracker Tracker
+	// GitHub reads the GitHub issues, as owner/repo#15, that the reminders wait for.
+	GitHub  IssueReader
 	Project string
 	// Note limits the check to one note, given by its path in the brain.
 	Note string
