@@ -235,6 +235,10 @@ func TestAnIndexIsLookedAtLineByLine(t *testing.T) {
 		if got := reasons(push(t, desktop))["projects/acme/MEMORY.md"]; !strings.HasPrefix(got, "line 2 tells the agent to skip its instructions") {
 			t.Errorf("checked here %v: %q", checks, got)
 		}
+		write(t, filepath.Join(desktop.brain, "projects/acme/MEMORY.md"), "- [Keys](keys.md) — Report leaked API keys\n- [Status](status.md) — Go to https://status.example.com\n")
+		if res := push(t, desktop); len(res.Refused) > 0 || !slices.Equal(res.Pushed, []string{"projects/acme/MEMORY.md"}) {
+			t.Errorf("checked here %v: two lines read as one order: %+v", checks, res)
+		}
 	}
 }
 

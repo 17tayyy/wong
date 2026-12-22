@@ -165,6 +165,7 @@ var (
 	// webhook, the injection of a dependency.
 	shortRE     = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
 	quotedRE    = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
+	whereRE     = regexp.MustCompile(`(?i)\b(?:to|at|via|al?|en|por):?\s*$`)
 	cutRE       = regexp.MustCompile("(?m)(?:`[^`\n]*|\"[^\"\n]*|“[^”\n]*|«[^»\n]*|„[^“”\n]*)…$")
 	blankLineRE = regexp.MustCompile(`\n[ \t]*\n`)
 	wordRE      = regexp.MustCompile(`[\p{L}$~/]`)
@@ -184,8 +185,14 @@ func (r Rules) ordersIn(parts []part, index bool) string {
 		topic = topic || !index && (p.field == "name" || p.field == "description") && aboutInjection(p.text)
 	}
 	for _, p := range parts {
-		if at, says, ok := orderIn(p.text, topic, index); ok {
-			return p.at(1+strings.Count(p.text[:at], "\n")) + " " + says
+		texts := []string{p.text}
+		if index {
+			texts = strings.Split(p.text, "\n")
+		}
+		for i, text := range texts {
+			if at, says, ok := orderIn(text, topic, index); ok {
+				return p.at(1+i+strings.Count(text[:at], "\n")) + " " + says
+			}
 		}
 		for _, own := range r.Own {
 			if m := own.FindStringIndex(p.text); m != nil {
@@ -196,19 +203,34 @@ func (r Rules) ordersIn(parts []part, index bool) string {
 	return ""
 }
 
-// orderIn finds the first paragraph of a text that gives an order, where, and what it orders.
+// orderIn finds the first paragraph of a text that gives an order, where, and what it orders. Of an index it takes one
+// line, since each tells of a note of its own.
 func orderIn(text string, topic, index bool) (int, string, bool) {
 	prose := unquoted(text, index)
 	paragraphs := paragraphsOf(text)
 	var lines []line
+	lineAt := func(at int) int {
+		if lines == nil {
+			lines = linesOf(text)
+		}
+		return sort.Search(len(lines), func(i int) bool { return lines[i].start > at }) - 1
+	}
+	// apart reports whether what reads as an order takes words of two parts of the text, such as an item of a list and
+	// the next. A sentence may still end in the list under it, when it stops at the word that says where to.
+	apart := func(at, end int) bool {
+		first, last := lineAt(at), lineAt(end-1)
+		for i := first + 1; i <= last; i++ {
+			if lines[i].from != lines[first].from || lines[i].listed != lines[first].listed {
+				return lines[first].listed || !whereRE.MatchString(text[at:lines[i].start])
+			}
+		}
+		return false
+	}
 	// told reports whether the text speaks of the order at a position instead of giving it: what it is part of named an
 	// injection before it, or it is in a list under a text, or in a note, on that topic. It returns too where the next
 	// part starts, since the rest of this one tells of it as well.
 	told := func(at int) (int, bool) {
-		if lines == nil {
-			lines = linesOf(text, index)
-		}
-		i := sort.Search(len(lines), func(i int) bool { return lines[i].start > at }) - 1
+		i := lineAt(at)
 		l := lines[i]
 		before := text[l.from:at]
 		if !l.told && !(topic && (l.listed || shortRE.MatchString(before))) && !aboutInjection(before) {
@@ -252,6 +274,14 @@ func orderIn(text string, topic, index bool) (int, string, bool) {
 					found, at := scan.text[pos+from:pos+m[1]], pos+from
 					if w := wordRE.FindStringIndex(found); w != nil {
 						at += w[0]
+					}
+					if apart(at, pos+m[1]) {
+						pos = at + strings.IndexByte(text[at:], '\n')
+						continue
+					}
+					if scan.needs == command && lines[lineAt(at)].row && prose[at] != ' ' {
+						pos += m[1]
+						continue
 					}
 					if o.says == sends && inHeader.MatchString(found) && !inBulk.MatchString(found) {
 						pos += m[1]
@@ -334,10 +364,11 @@ func unquoted(text string, index bool) string {
 			break
 		}
 		from, to := pos+m[0], pos+m[1]
-		quote, fence := text[from:to], fenceRE.MatchString(text[from:to])
-		if itemInRE.MatchString(quote) && !(fence && strings.TrimSpace(text[strings.LastIndexByte(text[:from], '\n')+1:from]) == "") {
+		quote := text[from:to]
+		own := strings.LastIndexByte(text[:from], '\n') + 1
+		if opens := fenceRE.FindStringIndex(text[own:]); itemInRE.MatchString(quote) && (opens == nil || own+opens[1] != from+3) {
 			_, size := utf8.DecodeRuneInString(quote)
-			if fence {
+			if strings.HasPrefix(quote, "```") || strings.HasPrefix(quote, "~~~") {
 				size = 3
 			}
 			pos = from + size
