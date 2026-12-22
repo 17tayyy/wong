@@ -3,6 +3,7 @@ package check
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func remind(t *testing.T, f fixture, when, created string) reminder.Reminder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Seen = LatestRelease(f.options(nil).Repos, when)
+	r.Seen = Seen(f.options(nil).Repos, when)
 	if err := reminder.Save(f.brain, r); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +94,7 @@ func TestTheNextReleaseMakesItsReminderDue(t *testing.T) {
 
 	run(t, f.repo, "tag", "v1.1.0", f.deleted)
 
-	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Due || !strings.Contains(why, "acme-api released v1.1.0") {
+	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Due || why != "acme-api released v1.1.0, seen on "+day(time.Now()) {
 		t.Errorf("a lightweight tag on an older commit: %s, %q", state, why)
 	}
 }
@@ -124,6 +125,73 @@ func TestAPushToMainMakesItsReminderDue(t *testing.T) {
 
 	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Due || !strings.Contains(why, "acme-api got new commits on main up to "+f.unpushed) {
 		t.Errorf("after the push: %s, %q", state, why)
+	}
+}
+
+func TestAPushOfACommitOlderThanTheReminderMakesItDue(t *testing.T) {
+	f := newFixture(t)
+	r := remind(t, f, "main:acme-api", "2026-12-01")
+	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Open || r.Seen != run(t, f.repo, "rev-parse", "origin/main") {
+		t.Fatalf("before the push: %s, %q, seen %q", state, why, r.Seen)
+	}
+
+	run(t, f.repo, "push", "-q", "origin", "main")
+
+	if state, why := stateOf(t, f.options(nil), r.ID); state != reminder.Due || why != "acme-api got new commits on main up to "+f.unpushed+", seen on "+day(time.Now()) {
+		t.Errorf("after the push: %s, %q", state, why)
+	}
+}
+
+func TestACloneThatIsBehindMakesNoReminderDue(t *testing.T) {
+	f := newFixture(t)
+	run(t, f.repo, "tag", "v1.1.0", f.initial)
+	run(t, f.repo, "push", "-q", "origin", "v1.1.0")
+	behind := filepath.Join(t.TempDir(), "acme-api")
+	run(t, f.brain[:len(f.brain)-len("brain")], "clone", "-q", "-b", "main", "origin.git", behind)
+	run(t, f.repo, "tag", "v1.2.0", f.deleted)
+	run(t, f.repo, "push", "-q", "origin", "main", "v1.2.0")
+	release, main := remind(t, f, "release:acme-api", "2026-12-01"), remind(t, f, "main:acme-api", "2026-12-01")
+	if release.Seen != "v1.2.0" {
+		t.Fatalf("made with %q", release.Seen)
+	}
+	there := f.options(nil)
+	there.Repos = map[string][]string{"acme": {behind}}
+
+	for _, r := range []reminder.Reminder{release, main} {
+		if state, why := stateOf(t, there, r.ID); state != reminder.Open {
+			t.Errorf("%s in a clone that is behind: %s, %q", r.When, state, why)
+		}
+	}
+	both := map[string][]string{"acme": {behind, f.repo}}
+	if tag, sha := Seen(both, "release:acme-api"), Seen(both, "main:acme-api"); tag != "v1.2.0" || sha != main.Seen {
+		t.Errorf("of two clones, a reminder is made with the one that is behind: %s, %s", tag, sha)
+	}
+	run(t, behind, "fetch", "-q", "--tags", "origin")
+	for _, r := range []reminder.Reminder{release, main} {
+		if state, why := stateOf(t, there, r.ID); state != reminder.Open {
+			t.Errorf("%s once the clone catches up: %s, %q", r.When, state, why)
+		}
+	}
+	run(t, f.repo, "tag", "v1.3.0", f.unpushed)
+	run(t, f.repo, "push", "-q", "origin", "v1.3.0")
+	run(t, behind, "fetch", "-q", "--tags", "origin")
+	if state, why := stateOf(t, there, release.ID); state != reminder.Due || why != "acme-api released v1.3.0, seen on "+day(time.Now()) {
+		t.Errorf("the next release, on a commit older than the reminder: %s, %q", state, why)
+	}
+}
+
+func TestOfTwoReleasesOnOneCommitTheHigherIsTheNewer(t *testing.T) {
+	f := newFixture(t)
+	run(t, f.repo, "tag", "v1.9.0-rc1", f.initial)
+	r := remind(t, f, "release:acme-api", "2026-12-01")
+	run(t, f.repo, "tag", "v1.9.0", f.initial)
+	if state, why := stateOf(t, f.options(nil), r.ID); r.Seen != "v1.9.0-rc1" || state != reminder.Due || !strings.Contains(why, "released v1.9.0,") {
+		t.Errorf("made with %q: %s, %q", r.Seen, state, why)
+	}
+	r = remind(t, f, "release:acme-api", "2026-12-01")
+	run(t, f.repo, "tag", "v1.10.0", f.initial)
+	if state, why := stateOf(t, f.options(nil), r.ID); r.Seen != "v1.9.0" || state != reminder.Due || !strings.Contains(why, "released v1.10.0,") {
+		t.Errorf("made with %q: %s, %q", r.Seen, state, why)
 	}
 }
 

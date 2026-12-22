@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,10 +61,10 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 			if happened || !r.Trigger().Of(c.name(), c.full) {
 				continue
 			}
-			if when, ok := c.releasedFor(r); ok {
-				now, happened = ReleaseReminder(r, c.name(), c.full, c.release.name, "", when)
-			} else if c.head.sha != "" {
-				now, happened = MainReminder(r, c.name(), c.full, c.head.branch, c.head.sha, "", c.head.when)
+			if r.Waits(reminder.Release) {
+				now, happened = c.released(r)
+			} else {
+				now, happened = c.pushed(r)
 			}
 		}
 		if happened {
@@ -109,28 +110,48 @@ func happened(r reminder.Reminder, what string, when time.Time) reminder.Reminde
 	return r
 }
 
-// LatestRelease is the newest v* tag of the repo a release: trigger names, for the reminder to know the next one from
-// it: NoRelease when it has none yet, and "" for any other trigger or when no repo of this computer is that one.
-func LatestRelease(all map[string][]string, when string) string {
+// Seen is how the repo a reminder waits for stands now on this computer, for the reminder to know what comes after it:
+// the newest v* tag for a release: trigger, NoRelease when it has none yet, and the last commit of its main branch for
+// a main: one, as the clone that is furthest ahead has it; "" for any other trigger, or when no repo of this computer is
+// that one.
+func Seen(all map[string][]string, when string) string {
 	t, err := reminder.ParseTrigger(when)
-	if err != nil || t.Kind != reminder.Release {
+	if err != nil || t.Kind != reminder.Release && t.Kind != reminder.Main {
 		return ""
 	}
+	seen, latest := "", time.Time{}
 	for _, c := range openCheckouts(all) {
-		if t.Of(c.name(), c.full) {
-			return cmp.Or(c.release.name, NoRelease)
+		switch {
+		case !t.Of(c.name(), c.full):
+		case t.Kind == reminder.Main:
+			if c.head.when.After(latest) {
+				seen, latest = c.head.full, c.head.when
+			}
+		case len(c.releases) == 0:
+			seen = cmp.Or(seen, NoRelease)
+		case c.releases[0].when.After(latest):
+			seen, latest = c.releases[0].name, c.releases[0].when
 		}
 	}
-	return ""
+	return seen
 }
 
 // NoRelease is the latest release of a repo that has none.
 const NoRelease = "none"
 
-// checkout is a repo of this computer with its GitHub name, if it has one, and its last release and push.
+// checkout is a repo of this computer with its GitHub name, if it has one, its last push and its releases, the newest
+// first.
 type checkout struct {
 	*repo
-	full string
+	full     string
+	releases []release
+}
+
+type release struct {
+	name string
+	when time.Time
+	// annotated says the tag has a date of its own; a lightweight one has its commit's, which may be much older.
+	annotated bool
 }
 
 func (c checkout) name() string { return filepath.Base(c.dir) }
@@ -142,7 +163,7 @@ func openCheckouts(all map[string][]string) []checkout {
 			if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 				continue
 			}
-			c := checkout{repo: &repo{dir: dir}}
+			c := checkout{repo: &repo{dir: dir}, releases: releases(dir)}
 			c.readDeploys()
 			if url, err := git(dir, "", "remote", "get-url", "origin"); err == nil {
 				c.full, _ = repos.GitHubRepo(url)
@@ -153,14 +174,59 @@ func openCheckouts(all map[string][]string) []checkout {
 	return out
 }
 
-// releasedFor is when the repo's newest release came out for a reminder that waits for one. A lightweight tag carries
-// its commit's date, which may be from before the reminder, so another tag than the one it was made with is a new one.
-func (c checkout) releasedFor(r reminder.Reminder) (time.Time, bool) {
-	if !r.Waits(reminder.Release) || c.release.name == "" {
-		return time.Time{}, false
+// releases lists the v* tags of a repo, the newest first; of those of one date, the highest version.
+func releases(dir string) []release {
+	out, err := git(dir, "", "-c", "versionsort.suffix=-", "for-each-ref", "--sort=-v:refname", "--sort=-creatordate",
+		"--format=%(refname:short) %(creatordate:unix) %(objecttype)", "refs/tags/v*")
+	if err != nil {
+		return nil
 	}
-	if when := c.release.when; c.release.annotated || r.Seen == "" || r.Seen == c.release.name || when.After(r.Created) {
-		return when, true
+	var all []release
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		if seconds, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+			all = append(all, release{f[0], time.Unix(seconds, 0), f[2] == "tag"})
+		}
 	}
-	return time.Now(), true
+	return all
+}
+
+// released is the reminder once this clone has a release from after it was made. A lightweight tag carries its commit's
+// date, which may be from before the reminder: it is new when it comes after the one the reminder was made with, which
+// a clone that is behind does not have.
+func (c checkout) released(r reminder.Reminder) (reminder.Reminder, bool) {
+	if len(c.releases) == 0 {
+		return r, false
+	}
+	last := c.releases[0]
+	if last.annotated || last.when.After(r.Created) {
+		return ReleaseReminder(r, c.name(), c.full, last.name, "", last.when)
+	}
+	if r.Seen != NoRelease && slices.IndexFunc(c.releases, func(o release) bool { return o.name == r.Seen }) <= 0 {
+		return r, false
+	}
+	now := time.Now()
+	return happened(r, fmt.Sprintf("%s released %s, seen on %s", r.Trigger().Ref, last.name, day(now)), now), true
+}
+
+// pushed is the reminder once the main branch of this clone's remote moves on from where it was when the reminder was
+// made, even to commits older than it, or has a commit from after it when that is not known.
+func (c checkout) pushed(r reminder.Reminder) (reminder.Reminder, bool) {
+	if c.head.full == "" {
+		return r, false
+	}
+	if now, ok := MainReminder(r, c.name(), c.full, c.head.branch, c.head.sha, "", c.head.when); ok || r.Seen == "" || r.Seen == c.head.full {
+		return now, ok
+	}
+	if commitRE.FindString(r.Seen) != r.Seen {
+		return r, false
+	}
+	if _, err := git(c.dir, "", "merge-base", "--is-ancestor", r.Seen, c.head.full); err != nil {
+		return r, false
+	}
+	now := time.Now()
+	return happened(r, fmt.Sprintf("%s got new commits on %s up to %s, seen on %s", r.Trigger().Ref, c.head.branch, c.head.sha, day(now)), now), true
 }

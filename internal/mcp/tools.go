@@ -188,7 +188,7 @@ var tools = []tool{
 			"project": str("The project id it is of; without it, pass repo."),
 			"repo":    str(repoArg),
 			"for":     map[string]any{"type": "string", "enum": []string{"agent", "user"}, "description": "Who is to do it: the next agent that works on the project, unless set, or the user."},
-			"when":    str("What makes it due: a date (2026-12-17, at 9:00), issue:<ref> when a Linear (ENG-15) or GitHub (owner/repo#15) issue closes, release:<repo> at the repo's next v* tag, or main:<repo> at the next push to its main branch. Leave it out for the next session."),
+			"when":    str("What makes it due: a date (2026-12-17, at 9:00 the user's time), issue:<ref> when a Linear (ENG-15) or GitHub (owner/repo#15) issue closes, release:<repo> at the repo's next v* tag, or main:<repo> at the next push to its main branch. Leave it out for the next session."),
 			"session": str(sessionArg),
 		}),
 		Annotations: writes,

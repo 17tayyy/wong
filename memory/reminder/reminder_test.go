@@ -42,6 +42,30 @@ func TestADateComesDueAtNineInTheUsersZone(t *testing.T) {
 	}
 }
 
+func TestADateKeepsTheHourOfTheZoneItWasLeftIn(t *testing.T) {
+	r, err := New("See how the trial went", "acme", "", "2026-12-17", ByUser, at("2026-12-10 12:00"))
+	if err != nil || r.Zoned() {
+		t.Fatalf("without a zone = %+v, %v", r, err)
+	}
+	data, _ := r.In(madrid).Marshal()
+	kept, err := Parse(r.Path(), data)
+	if err != nil || !kept.Zoned() {
+		t.Fatalf("kept = %s, %v", data, err)
+	}
+	for _, zone := range []*time.Location{time.UTC, time.FixedZone("EST", -5*3600), time.FixedZone("NZDT", 13*3600)} {
+		if before, after := kept.State(at("2026-12-17 08:59").In(zone)), kept.State(at("2026-12-17 09:00").In(zone)); before != Open || after != Due {
+			t.Errorf("looked at from %s: %s at 8:59 and %s at 9:00", zone, before, after)
+		}
+	}
+	summer, _ := New("x", "acme", "", "2026-07-17", ByUser, at("2026-06-10 12:00"))
+	if zone, err := time.LoadLocation("Europe/Madrid"); err == nil && summer.In(zone).At.UTC().Hour() != 7 {
+		t.Errorf("in summer it is due at %s", summer.In(zone).At)
+	}
+	if issue, _ := New("x", "acme", "", "issue:ENG-15", ByUser, at("2026-12-10 12:00")); issue.In(madrid).At != nil || !issue.Zoned() {
+		t.Error("only a date has an hour")
+	}
+}
+
 func TestWithoutATriggerItIsDueAtOnce(t *testing.T) {
 	now := at("2026-12-10 12:00")
 	if got := add(t, t.TempDir(), "acme", "", now).State(now); got != Due {

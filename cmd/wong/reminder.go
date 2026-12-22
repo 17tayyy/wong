@@ -34,7 +34,7 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 		Short: "Leave a reminder in a project",
 		Long: "Leave a reminder in a project. Without --when, it is due from the next session on.\n\n" +
 			"--when takes what makes it due:\n" +
-			"  2026-12-17                that day, at 9:00\n" +
+			"  2026-12-17                that day, at 9:00 where this machine is\n" +
 			"  issue:ENG-15              the Linear issue closes, completed or canceled\n" +
 			"  issue:acme/acme-api#15    the GitHub issue closes\n" +
 			"  release:acme-api          the repo gets its next v* tag\n" +
@@ -57,7 +57,8 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			r.Seen = check.LatestRelease(reg, r.When)
+			r = r.In(time.Local)
+			r.Seen = check.Seen(reg, r.When)
 			if err := reminder.Save(*brain, r); err != nil {
 				return err
 			}

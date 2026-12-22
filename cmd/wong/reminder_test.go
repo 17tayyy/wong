@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReminder(t *testing.T) {
@@ -22,6 +23,18 @@ func TestReminder(t *testing.T) {
 	}
 	if out, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "x", "--project", "acme", "--when", "soon"); err == nil {
 		t.Errorf("a trigger nobody understands passed: %q", out)
+	}
+
+	dated, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "See how it went", "--project", "other", "--when", "2099-12-17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dated, _, _ = strings.Cut(dated, ":")
+	if data, _ := os.ReadFile(filepath.Join(brain, "reminders", dated+".yaml")); !strings.Contains(string(data), "at: "+time.Date(2099, 12, 17, 9, 0, 0, 0, time.Local).Format(time.RFC3339)+"\n") {
+		t.Errorf("the hour of a date is not kept with its zone: %s", data)
+	}
+	if _, err := runWithInput(t, "", "--brain", brain, "reminder", "done", dated); err != nil {
+		t.Fatal(err)
 	}
 
 	out, err = runWithInput(t, "", "--brain", brain, "reminder", "ls", "--project", "acme")

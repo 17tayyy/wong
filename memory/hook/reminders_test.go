@@ -55,7 +55,7 @@ func TestSessionStartShowsTheRemindersThatAreDue(t *testing.T) {
 			t.Errorf("the session's start shows %q before its time:\n%s", not, got)
 		}
 	}
-	if other := SessionStart(context.Background(), Input{Cwd: web}, env); strings.Contains(other, "reminder") {
+	if other := SessionStart(context.Background(), Input{Cwd: web}, env); strings.Contains(other, "are due") || strings.Contains(other, mine.ID) || strings.Contains(other, today.ID) {
 		t.Errorf("a session of another project shows them:\n%s", other)
 	}
 	if _, err := reminder.Finish(env.Brain, mine.ID, reminder.ByUser, time.Now()); err != nil {
@@ -63,6 +63,23 @@ func TestSessionStartShowsTheRemindersThatAreDue(t *testing.T) {
 	}
 	if got := SessionStart(context.Background(), Input{Cwd: repo}, env); strings.Contains(got, mine.ID) || !strings.Contains(got, today.ID) {
 		t.Errorf("after marking one done:\n%s", got)
+	}
+}
+
+func TestTheReminderCommandsCarryTheSessionInEveryAgent(t *testing.T) {
+	env, repo := newEnv(t)
+	leave(t, env, "Delete the old note", "acme", "", "")
+	for _, agent := range []Agent{Claude, Codex, Cursor, OpenCode} {
+		env.Agent = agent
+		got := SessionStart(context.Background(), Input{Cwd: repo, SessionID: "ses_1f"}, env)
+		for _, want := range []string{" reminder done <id> --session ses_1f`", " --session ses_1f`, with `--when`"} {
+			if !strings.Contains(strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(got), want) {
+				t.Errorf("%s: the session's start lacks %q:\n%s", agent, want, got)
+			}
+		}
+	}
+	if got := SessionStart(context.Background(), Input{Cwd: repo, SessionID: "x`; rm"}, env); strings.Contains(got, "--session") {
+		t.Errorf("an id no agent gives went into a command:\n%s", got)
 	}
 }
 

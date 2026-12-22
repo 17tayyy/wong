@@ -63,21 +63,7 @@ func newGitHubAppCmd() *cobra.Command {
 			raw := make([]byte, 16)
 			rand.Read(raw)
 			state := hex.EncodeToString(raw)
-			manifest, err := json.Marshal(map[string]any{
-				"name":            cmp.Or(name, "wong "+base.Hostname()),
-				"url":             base.String(),
-				"description":     "Leaves tasks on the brain's notes a push makes outdated, and checks each pull request against them.",
-				"hook_attributes": map[string]any{"url": base.String() + "/hooks/github-app"},
-				"redirect_url":    local + "/made",
-				"callback_urls":   []string{base.String() + "/webhooks/github/callback"},
-				"setup_url":       base.String() + "/webhooks/github/setup",
-				"setup_on_update": true,
-				"public":          public,
-				"default_permissions": map[string]string{
-					"contents": "read", "pull_requests": "read", "checks": "write", "metadata": "read",
-				},
-				"default_events": []string{"push", "pull_request"},
-			})
+			manifest, err := json.Marshal(appManifest(cmp.Or(name, "wong "+base.Hostname()), base.String(), local, public))
 			if err != nil {
 				return err
 			}
@@ -140,4 +126,23 @@ func newGitHubAppCmd() *cobra.Command {
 	cmd.Flags().StringVar(&out, "out", "github-app.json", "where to write the app's keys")
 	_ = cmd.MarkFlagRequired("url")
 	return cmd
+}
+
+// appManifest is what GitHub makes the app from: the events the server takes, and the permissions they need.
+func appManifest(name, base, local string, public bool) map[string]any {
+	return map[string]any{
+		"name":            name,
+		"url":             base,
+		"description":     "Leaves tasks on the brain's notes a push makes outdated, and checks each pull request against them.",
+		"hook_attributes": map[string]any{"url": base + "/hooks/github-app"},
+		"redirect_url":    local + "/made",
+		"callback_urls":   []string{base + "/webhooks/github/callback"},
+		"setup_url":       base + "/webhooks/github/setup",
+		"setup_on_update": true,
+		"public":          public,
+		"default_permissions": map[string]string{
+			"contents": "read", "pull_requests": "read", "checks": "write", "metadata": "read", "issues": "read",
+		},
+		"default_events": []string{"push", "pull_request", "issues"},
+	}
 }

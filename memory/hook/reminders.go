@@ -15,8 +15,16 @@ import (
 // remindersWait is how long the start of a session waits to hear whether the issues the reminders wait for closed.
 const remindersWait = 5 * time.Second
 
-// reminders adds the project's reminders that are due: the agent's, and the user's when no other place shows them.
-func reminders(ctx context.Context, b *strings.Builder, env Env, project string) {
+// reminders says how the session leaves a reminder, and adds the project's that are due: the agent's, and the user's when
+// no other place shows them. The commands carry the session's id, since not every agent says it to what it runs.
+func reminders(ctx context.Context, b *strings.Builder, in Input, env Env, project string) {
+	session := ""
+	if sessionRE.MatchString(in.SessionID) {
+		session = " --session " + in.SessionID
+	}
+	fmt.Fprintf(b, "\nWhat you leave undone in this project that is no knowledge for a note goes in a reminder, which shows when a session "+
+		"starts here: `%s reminder add \"<what is left>\"%s`, with `--when` a date, issue:<ref>, release:<repo> or main:<repo> when it has "+
+		"to wait, and `--for user` when it is the user's to do.\n", product.Name, session)
 	ctx, stop := context.WithTimeout(ctx, remindersWait)
 	defer stop()
 	left, err := check.Reminders(ctx, check.Options{Brain: env.Brain, Repos: env.Repos, Tracker: env.Tracker, GitHub: env.GitHub, Project: project})
@@ -36,7 +44,7 @@ func reminders(ctx context.Context, b *strings.Builder, env Env, project string)
 		}
 		due[r.For] = append(due[r.For], line)
 	}
-	done := fmt.Sprintf("`%s reminder done <id>`", product.Name)
+	done := fmt.Sprintf("`%s reminder done <id>%s`", product.Name, session)
 	if lines := due[reminder.ForUser]; len(lines) > 0 && product.SessionShowsUserReminders {
 		fmt.Fprintf(b, "\n%s: reminders for the user in this project are due. Tell the user about them before you start on their request, and once they "+
 			"say one is done, mark it with %s:\n%s\n", product.Name, done, strings.Join(lines, "\n"))

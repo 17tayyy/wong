@@ -205,7 +205,7 @@ func sessionStart(ctx context.Context, in Input, env Env) string {
 		waiting = w
 		findings = slices.DeleteFunc(findings, func(f check.Finding) bool { return !f.Deploy() && slices.Contains(waiting, f.Note) })
 	}
-	reminders(ctx, &b, env, project)
+	reminders(ctx, &b, in, env, project)
 	list := fmt.Sprintf("`%s check --project %s` lists everything", product.Name, project)
 	if tl, ok := env.Server.(TaskLister); ok {
 		list = fmt.Sprintf("`%s check --project %s` and %s list everything", product.Name, project, tl.TasksCommand(project))

@@ -60,7 +60,10 @@ type Reminder struct {
 	For     string `yaml:"for"`
 	// When is its trigger, as ParseTrigger reads it; without one it is due from the start.
 	When string `yaml:"when,omitempty"`
-	// Seen is, for release:<repo>, the newest version tag of the repo when the reminder was made, if it was known.
+	// At is, for a date, its hour where the user is, as In sets it; without it, it is the hour of whoever looks.
+	At *time.Time `yaml:"at,omitempty"`
+	// Seen is, if it was known when the reminder was made, the newest version tag of the repo for release:<repo>, and
+	// the last commit of its main branch for main:<repo>.
 	Seen    string    `yaml:"seen,omitempty"`
 	By      string    `yaml:"by"`
 	Created time.Time `yaml:"created"`
@@ -180,8 +183,28 @@ func newID() string {
 	return string(raw)
 }
 
-// DueAt is when the reminder came due, as of now and in now's time zone, which is the user's: a date does at 9:00 of
-// its day. It is false while it has not, and once it is done.
+// In sets the hour a date comes due at, 9:00 of its day in zone, the user's, so that it is the same wherever it is
+// looked at. A reminder without a date stays as it is.
+func (r Reminder) In(zone *time.Location) Reminder {
+	if t := r.Trigger(); t.Kind == Date {
+		at := hourOf(t.Ref, zone)
+		r.At = &at
+	}
+	return r
+}
+
+// Zoned says whether when the reminder comes due is known without knowing the user's time zone.
+func (r Reminder) Zoned() bool {
+	return r.Trigger().Kind != Date || r.At != nil
+}
+
+func hourOf(date string, zone *time.Location) time.Time {
+	day, _ := time.Parse(time.DateOnly, date)
+	return time.Date(day.Year(), day.Month(), day.Day(), dueHour, 0, 0, 0, zone)
+}
+
+// DueAt is when the reminder came due, as of now: a date does at the hour In set, or else at 9:00 of its day in now's
+// time zone. It is false while it has not, and once it is done.
 func (r Reminder) DueAt(now time.Time) (time.Time, bool) {
 	if r.Finished != nil {
 		return time.Time{}, false
@@ -192,8 +215,10 @@ func (r Reminder) DueAt(now time.Time) (time.Time, bool) {
 	case t.Kind == None:
 		return r.Created, true
 	case t.Kind == Date:
-		day, _ := time.Parse(time.DateOnly, t.Ref)
-		at := time.Date(day.Year(), day.Month(), day.Day(), dueHour, 0, 0, 0, now.Location())
+		at := hourOf(t.Ref, now.Location())
+		if r.At != nil {
+			at = *r.At
+		}
 		return at, !now.Before(at)
 	}
 	return time.Time{}, false

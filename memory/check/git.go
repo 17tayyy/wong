@@ -22,12 +22,10 @@ type repo struct {
 	release struct {
 		name string
 		when time.Time
-		// annotated says the tag has a date of its own; a lightweight one has its commit's, which may be much older.
-		annotated bool
 	}
 	head struct {
-		branch, sha string
-		when        time.Time
+		branch, sha, full string
+		when              time.Time
 	}
 }
 
@@ -81,10 +79,10 @@ func openRepo(dir, ref string) (*repo, error) {
 
 // readDeploys reads the repo's newest version tag and the last commit of its main branch on the remote.
 func (r *repo) readDeploys() {
-	if out, err := git(r.dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix) %(objecttype)", "refs/tags/v*"); err == nil {
-		if f := strings.Fields(out); len(f) == 3 {
-			if seconds, err := strconv.ParseInt(f[1], 10, 64); err == nil {
-				r.release.name, r.release.when, r.release.annotated = f[0], time.Unix(seconds, 0), f[2] == "tag"
+	if out, err := git(r.dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"); err == nil {
+		if name, unix, ok := strings.Cut(strings.TrimSpace(out), " "); ok {
+			if seconds, err := strconv.ParseInt(unix, 10, 64); err == nil {
+				r.release.name, r.release.when = name, time.Unix(seconds, 0)
 			}
 		}
 	}
@@ -101,6 +99,7 @@ func (r *repo) readDeploys() {
 				branch = strings.TrimSpace(b)
 			}
 		}
+		r.head.full = sha
 		r.head.branch, r.head.sha, r.head.when = strings.TrimPrefix(branch, "origin/"), sha[:min(len(sha), 7)], time.Unix(seconds, 0)
 		break
 	}

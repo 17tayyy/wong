@@ -64,7 +64,16 @@ func addReminder(s *Server, machine string, args json.RawMessage) (string, error
 	if err := s.store.SaveReminder(machine, r); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Left reminder %s for the %s in %s; it %s.", r.ID, r.For, r.Project, cmp.Or(r.Note(now), "shows from the next session on")), nil
+	when := cmp.Or(r.Note(now), "shows from the next session on")
+	if !r.Zoned() {
+		when = "comes due " + userHour(r)
+	}
+	return fmt.Sprintf("Left reminder %s for the %s in %s; it %s.", r.ID, r.For, r.Project, when), nil
+}
+
+// userHour is when a date left over MCP comes due: the server knows no time zone of the user's to tell whether it has.
+func userHour(r reminder.Reminder) string {
+	return "on " + r.Trigger().Ref + " at 9:00, the user's time"
 }
 
 func listReminders(s *Server, _ string, args json.RawMessage) (string, error) {
@@ -86,8 +95,12 @@ func listReminders(s *Server, _ string, args json.RawMessage) (string, error) {
 	now := time.Now()
 	var out strings.Builder
 	for _, r := range left {
-		fmt.Fprintf(&out, "- %s [%s] %s, for the %s: %s", r.ID, r.State(now), r.Project, r.For, r.Text)
-		if note := r.Note(now); note != "" {
+		state, note := r.State(now), r.Note(now)
+		if !r.Zoned() {
+			state, note = "due "+userHour(r), ""
+		}
+		fmt.Fprintf(&out, "- %s [%s] %s, for the %s: %s", r.ID, state, r.Project, r.For, r.Text)
+		if note != "" {
 			fmt.Fprintf(&out, " (%s)", note)
 		}
 		fmt.Fprintf(&out, "; left by %s on %s\n", r.By, r.Created.Format(time.DateOnly))

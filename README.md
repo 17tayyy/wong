@@ -324,11 +324,13 @@ wong reminder done k7m2xq   # it leaves the lists; the brain keeps who did it an
 ```
 
 Without `--when` it is due from the next session on. Otherwise it comes due on a date, at
-9:00 on the clock of the machine that looks, or when something happens: `issue:<ref>`
-closes, done or canceled, in Linear (`ENG-15`) or GitHub (`acme/acme-api#15`),
-`release:<repo>` gets its next `v*` tag, or `main:<repo>` gets new commits on its main
-branch. A session that starts in the project shows the ones that are due, for the agent and
-for the user, until someone marks them done.
+9:00 in the time zone of the machine it was left on, or when something happens:
+`issue:<ref>` closes, done or canceled, in Linear (`ENG-15`) or GitHub
+(`acme/acme-api#15`), `release:<repo>` gets its next `v*` tag, or `main:<repo>` gets new
+commits on its main branch. The server hears of it by its [webhooks](#webhooks); without
+them, a machine looks at its own clone, as of its last fetch. A session that starts in the
+project shows the ones that are due, for the agent and for the user, until someone marks
+them done.
 
 They sync, and are encrypted, with the rest of the brain, as files in `reminders/`, but they
 are not notes: no index, search or check brings them. To see whether a GitHub issue closed,
@@ -412,10 +414,10 @@ connected machine to open it signed in. You can:
 Webhooks turn changes elsewhere into tasks on the notes they affect. Each task closes by
 itself once the fixed note reaches the server.
 
-- **GitHub:** push events at `/hooks/github`. A task is left by a push to the default
+- **GitHub:** push and issues events at `/hooks/github`. A task is left by a push to the default
   branch that removes a file a note cites. A new `v*` tag or a push to the main branch
-  also leaves one on the notes marked `pending` for it. Add the issues events for the
-  reminders that wait for a GitHub issue to come due as soon as it closes.
+  also leaves one on the notes marked `pending` for it. The issues events make due the
+  reminders that wait for a GitHub issue to close.
 - **Linear:** issue events at `/hooks/linear`. An issue that a note cites leaves a task
   when it is completed or canceled.
 
@@ -439,7 +441,9 @@ Linear from the same page:
   holds the pull request, and a late answer still shows. When no machine has synced the
   brain for a week, or the brain moved to another server, the check is skipped at once.
   GitHub sends pushes only to apps that may read code; wong reads the lists of files,
-  never what they hold.
+  never what they hold. An app made before wong had reminders does not hear of issues: give
+  it the Issues permission, read-only, and the Issues event in its settings on GitHub, and
+  accept the change where it is installed.
 - **Linear.** With `WONG_LINEAR_CLIENT_ID` and `WONG_LINEAR_WEBHOOK_SECRET` from a Linear
   OAuth application, **Connect Linear** lets wong read a workspace. The issues that close
   reach the brain, and the machines get a read-only token that renews itself each day,

@@ -401,6 +401,9 @@ func TestWebhooksPage(t *testing.T) {
 	if !strings.Contains(body, srv.URL+"/hooks/bob/github") || !strings.Contains(body, srv.URL+"/hooks/bob/linear") || strings.Contains(body, "WONG_GITHUB_SECRET") || strings.Count(body, `<span class="pill gray">Off</span>`) != 2 {
 		t.Fatalf("an account's webhooks page:\n%s", body)
 	}
+	if !strings.Contains(body, "Let me select individual events: Pushes and Issues") {
+		t.Error("the page does not say to pick the issues events, which the reminders wait for")
+	}
 	if code, body := b.post("/webhooks/github", url.Values{"do": {"generate"}}, srv.URL); code != http.StatusOK || !strings.Contains(body, "A new secret is ready") {
 		t.Errorf("make a secret: %d", code)
 	}
