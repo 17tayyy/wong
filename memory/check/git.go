@@ -206,7 +206,8 @@ func (r *repo) originRefs(ctx context.Context) (map[string]string, error) {
 }
 
 // lsRemote lists the refs of a repo's origin that match the patterns, by name, with the commit or tag each is at; none
-// when it has no origin. It never asks the user for a password.
+// when it has no origin. Git asks the user for no password, in the terminal or in a window: an empty GIT_ASKPASS goes
+// before core.askPass and SSH_ASKPASS, and runs nothing.
 func lsRemote(ctx context.Context, dir string, patterns ...string) (map[string]string, error) {
 	if _, err := git(dir, "", "remote", "get-url", "origin"); err != nil {
 		return nil, nil
@@ -215,7 +216,7 @@ func lsRemote(ctx context.Context, dir string, patterns ...string) (map[string]s
 	defer stop()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "ls-remote", "origin"}, patterns...)...)
 	cmd.WaitDelay = time.Second
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
 	if _, err := git(dir, "", "config", "core.sshCommand"); err != nil && os.Getenv("GIT_SSH_COMMAND")+os.Getenv("GIT_SSH") == "" {
 		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
 	}

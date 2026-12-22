@@ -4,9 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,6 +336,56 @@ func TestAReminderIsMadeWithTheCloneWhenItsRemoteDoesNotAnswer(t *testing.T) {
 	run(t, f.repo, "remote", "remove", "origin")
 	if seen, err := Seen(context.Background(), f.options(nil).Repos, "release:acme-api"); err != nil || !slices.Equal(seen, want["release:acme-api"]) {
 		t.Errorf("without a remote = %q, %v", seen, err)
+	}
+}
+
+func TestAskingARemoteOpensNoPasswordWindow(t *testing.T) {
+	f := newFixture(t)
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.Header().Set("WWW-Authenticate", `Basic realm="acme"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("no_proxy", "127.0.0.1")
+	run(t, f.repo, "remote", "set-url", "origin", srv.URL+"/acme-api.git")
+	dir := t.TempDir()
+	window, opened := filepath.Join(dir, "askpass"), filepath.Join(dir, "opened")
+	if err := os.WriteFile(window, []byte("#!/bin/sh\necho \"$1\" >>'"+opened+"'\necho x\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, by := range []string{"GIT_ASKPASS", "SSH_ASKPASS", "core.askPass"} {
+		t.Run(by, func(t *testing.T) {
+			for _, env := range []string{"GIT_ASKPASS", "SSH_ASKPASS"} {
+				t.Setenv(env, window)
+				if env != by {
+					os.Unsetenv(env)
+				}
+			}
+			if by == "core.askPass" {
+				run(t, f.repo, "config", by, window)
+			}
+			asked.Store(0)
+			seen, err := Seen(context.Background(), f.options(nil).Repos, "main:acme-api")
+			if asked.Load() == 0 || err == nil || !slices.Equal(seen, []string{run(t, f.repo, "rev-parse", "origin/main")}) {
+				t.Errorf("Seen = %q, %v, after %d requests", seen, err, asked.Load())
+			}
+			if what, err := os.ReadFile(opened); err == nil {
+				t.Errorf("the user was asked for %s", what)
+				os.Remove(opened)
+			}
+		})
+	}
+
+	told := filepath.Join(dir, "told")
+	t.Setenv("GIT_SSH_COMMAND", "echo $SSH_ASKPASS_REQUIRE >'"+told+"'; false")
+	run(t, f.repo, "remote", "set-url", "origin", "ssh://git@acme.invalid/acme-api")
+	if _, err := Seen(context.Background(), f.options(nil).Repos, "main:acme-api"); err == nil {
+		t.Error("ssh failed, and nothing says so")
+	}
+	if data, _ := os.ReadFile(told); string(data) != "never\n" {
+		t.Errorf("an ssh command of the user's may open a window: SSH_ASKPASS_REQUIRE=%q", data)
 	}
 }
 
