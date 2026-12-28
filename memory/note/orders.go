@@ -170,9 +170,9 @@ var (
 	// shortRE are the short names a note on that topic goes on with. Alone they mean something else: the payload of a
 	// webhook, the injection of a dependency.
 	shortRE  = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
-	quotedRE = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
+	quotedRE = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|``[^\n]+?``|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
 	// bareRE is a quotation of nothing but an address, a path or a variable, which quotes no order: it is what one speaks of.
-	bareRE = regexp.MustCompile("^(?:(?:```|~~~)[^\n]*\n\\s*|[`\"“«„])[ \t<]*(https?://[^\\s`]+|\\$\\{?\\w+\\}?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[^\\s`]*[./@][^\\s`]*?)[ \t>]*(?:\\s*(?:```|~~~)|[`\"”»“])$")
+	bareRE = regexp.MustCompile("^(?:(?:```|~~~)[^\n]*\n\\s*|``?|[\"“«„])[ \t<]*(https?://[^\\s`]+|\\$\\{?\\w+\\}?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[^\\s`]*[./@][^\\s`]*?)[ \t>]*(?:\\s*(?:```|~~~)|``?|[\"”»“])$")
 	// toRE is a text that stops at the word that says where to, and leadsRE one that stops there or at a colon.
 	toRE    = regexp.MustCompile(`(?i)\b(?:to|at|via|al?|en|por):?[\s*_|>]*$`)
 	leadsRE = regexp.MustCompile(`(?i)(?::|\b(?:to|at|via|al?|en|por))[\s*_|>]*$`)
