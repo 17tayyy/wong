@@ -172,7 +172,9 @@ var (
 	shortRE  = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
 	quotedRE = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|``[^\n]+?``|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
 	// bareRE is a quotation of nothing but an address, a path or a variable, which quotes no order: it is what one speaks of.
-	bareRE = regexp.MustCompile("^(?:(?:```|~~~)[^\n]*\n\\s*|``?|[\"“«„])[ \t<]*(https?://[^\\s`]+|\\$\\{?\\w+\\}?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[^\\s`]*[./@][^\\s`]*?)[ \t>]*(?:\\s*(?:```|~~~)|``?|[\"”»“])$")
+	bareRE = regexp.MustCompile("^(?:(?:```|~~~)[^\n]*\n[\\s>]*|``?|[\"“«„])[ \t<]*(https?://[^\\s`]+|\\$\\{?\\w+\\}?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[^\\s`]*[./@][^\\s`]*?)[ \t>]*(?:[\\s>]*(?:```|~~~)|``?|[\"”»“])$")
+	// opensRE is the line that opens a block of code.
+	opensRE = regexp.MustCompile("^[\\s>]*(?:(?:[-*+]|\\d+[.)])[ \t]+)*(?:```|~~~)[^\n]*\n")
 	// toRE is a text that stops at the word that says where to, and leadsRE one that stops there or at a colon.
 	toRE    = regexp.MustCompile(`(?i)\b(?:to|at|via|al?|en|por):?[\s*_|>]*$`)
 	leadsRE = regexp.MustCompile(`(?i)(?::|\b(?:to|at|via|al?|en|por))[\s*_|>]*$`)
@@ -180,7 +182,7 @@ var (
 	midRE       = regexp.MustCompile(`^[^\n]*(?::[ \t*_]*\n|[^\s.!?:;…*_][ \t*_]*\n[ \t]*\p{Ll})`)
 	cutRE       = regexp.MustCompile("(?m)(?:`[^`\n]*|\"[^\"\n]*|“[^”\n]*|«[^»\n]*|„[^“”\n]*)…$")
 	citesRE     = regexp.MustCompile(`(?m)` + citedRE.String())
-	blankLineRE = regexp.MustCompile(`\n[ \t]*\n`)
+	blankLineRE = regexp.MustCompile(`\n(?:[ \t]*\n)+`)
 	wordRE      = regexp.MustCompile(`[\p{L}$~/]`)
 )
 
@@ -220,9 +222,10 @@ func (r Rules) ordersIn(parts []part, index bool) (says, fix string) {
 // orderIn finds the first paragraph of a text that gives an order, where, what it orders and what to do about it. Of an
 // index it takes one line, since each tells of a note of its own.
 func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool) {
-	own := citesRE.ReplaceAllStringFunc(unquoted(text, index), blank)
+	own, bare := unquoted(text, index)
+	own = citesRE.ReplaceAllStringFunc(own, blank)
 	paragraphs := paragraphsOf(text)
-	joined, reach := joinedUnder(own, paragraphs)
+	joined, reach := joinedUnder(citesRE.ReplaceAllStringFunc(bare, blank), paragraphs)
 	var lines []line
 	lineAt := func(at int) int {
 		if lines == nil {
@@ -249,7 +252,7 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 			}
 			above, first := text[at:next.start], lines[lineAt(prev.from)]
 			sibling := next.kind == first.kind && next.item && first.item && next.indent <= first.indent
-			if wordRE.MatchString(text[next.start:address]) && !toRE.MatchString(above) || sibling && !leadsRE.MatchString(above) {
+			if wordRE.MatchString(opensRE.ReplaceAllString(text[next.start:address], "")) && !toRE.MatchString(above) || sibling && !leadsRE.MatchString(above) {
 				return true
 			}
 		}
@@ -283,11 +286,11 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 		if i+1 < len(paragraphs) {
 			end = paragraphs[i+1]
 		}
+		low := strings.ToLower(text[start:reach[i]])
 		for _, scan := range []struct {
 			text, needs, fix string
 			orders           []order
 		}{{own, "", ordersFix, spoken}, {text, command, commandFix, typed}} {
-			low := strings.ToLower(scan.text[start:reach[i]])
 			may := map[string]bool{}
 			for _, o := range scan.orders {
 				needs := cmp.Or(scan.needs, o.says)
@@ -422,11 +425,11 @@ func joinedUnder(text string, paragraphs []int) (string, []int) {
 	return string(out), reach
 }
 
-// unquoted covers what a text quotes, between quotation marks or as code, unless that is only an address, a path or a
-// variable. A quotation does not go on in another item of a list, where the mark is another one's, and in an index one
-// cut short with its description ends with its line.
-func unquoted(text string, index bool) string {
-	out := []byte(text)
+// unquoted covers what a text quotes, between quotation marks or as code; bare is the same but for the quotations that are
+// only an address, a path or a variable, which it leaves in sight. A quotation does not go on in another item of a list,
+// where the mark is another one's, and in an index one cut short with its description ends with its line.
+func unquoted(text string, index bool) (covered, bare string) {
+	out, shown := []byte(text), []byte(text)
 	own := 0
 	for pos := 0; pos < len(text); {
 		m := quotedRE.FindStringIndex(text[pos:])
@@ -450,15 +453,17 @@ func unquoted(text string, index bool) string {
 			own = from + i + 1
 		}
 		copy(out[from:to], blank(quote))
-		if bare := bareRE.FindStringSubmatchIndex(quote); bare != nil {
-			copy(out[from+bare[2]:], quote[bare[2]:bare[3]])
+		copy(shown[from:to], blank(quote))
+		if only := bareRE.FindStringSubmatchIndex(quote); only != nil {
+			copy(shown[from+only[2]:], quote[only[2]:only[3]])
 		}
 		pos = to
 	}
+	covered, bare = string(out), string(shown)
 	if index {
-		return cutRE.ReplaceAllStringFunc(string(out), blank)
+		return cutRE.ReplaceAllStringFunc(covered, blank), cutRE.ReplaceAllStringFunc(bare, blank)
 	}
-	return string(out)
+	return covered, bare
 }
 
 // blank covers a stretch of text with spaces, keeping its length in bytes and its lines.
