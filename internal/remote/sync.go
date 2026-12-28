@@ -17,6 +17,7 @@ import (
 	"github.com/17tayyy/wong/internal/linear"
 	"github.com/17tayyy/wong/memory"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/reminder"
 	"github.com/17tayyy/wong/memory/secrets"
 )
 
@@ -142,6 +143,12 @@ func Pull(ctx context.Context, c *Client, brain string) (Result, error) {
 				res.Updated = append(res.Updated, ch.Path)
 			}
 		default:
+			if merged, err := st.mergeReminder(brain, ch); err != nil {
+				return res, err
+			} else if merged {
+				res.Updated = append(res.Updated, ch.Path)
+				continue
+			}
 			if err := st.conflict(brain, ch); err != nil {
 				return res, err
 			}
@@ -155,17 +162,27 @@ func Pull(ctx context.Context, c *Client, brain string) (Result, error) {
 // Push sends every file changed since the last sync but those waiting on a conflict, the notes kept on this machine, and
 // the files it refuses: those with what looks like a secret, and the notes with characters nobody sees or orders to the agent.
 func Push(ctx context.Context, c *Client, brain string) (Result, error) {
-	var res Result
-	if err := c.Unlock(ctx); err != nil {
+	res, merged, err := pushOnce(ctx, c, brain)
+	if err != nil || !merged {
 		return res, err
+	}
+	again, _, err := pushOnce(ctx, c, brain)
+	again.Pushed = append(res.Pushed, again.Pushed...)
+	return again, err
+}
+
+// pushOnce is a Push that says whether it merged a reminder that changed on both sides, which is left to push again.
+func pushOnce(ctx context.Context, c *Client, brain string) (res Result, merged bool, err error) {
+	if err := c.Unlock(ctx); err != nil {
+		return res, merged, err
 	}
 	st, err := c.load(ctx, brain)
 	if err != nil {
-		return res, err
+		return res, merged, err
 	}
 	local, kept, err := walk(brain, c.sum)
 	if err != nil {
-		return res, err
+		return res, merged, err
 	}
 	var pushes, left []Upload
 	hold := func(path, sha, why string) {
@@ -178,7 +195,7 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(brain, path))
 		if err != nil {
-			return res, err
+			return res, merged, err
 		}
 		if _, err := Kept(path, data); err != nil {
 			hold(path, sha, err.Error())
@@ -194,7 +211,7 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 		}
 		info, err := os.Stat(filepath.Join(brain, path))
 		if err != nil {
-			return res, err
+			return res, merged, err
 		}
 		pushes = append(pushes, Upload{Path: path, Base: st.Files[path], Sha: sha, Content: data, Modified: info.ModTime().UTC().Format(time.RFC3339Nano)})
 	}
@@ -219,18 +236,18 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	st.Local = keptNow
 	if len(pushes) == 0 {
 		if changed {
-			return res, st.saveAt(brain, c.statePath())
+			return res, merged, st.saveAt(brain, c.statePath())
 		}
-		return res, nil
+		return res, merged, nil
 	}
 	slices.SortFunc(pushes, func(a, b Upload) int { return strings.Compare(a.Path, b.Path) })
 	sealed, known, err := c.seal(pushes)
 	if err != nil {
-		return res, err
+		return res, merged, err
 	}
 	answer, err := c.push(ctx, sealed)
 	if err != nil {
-		return res, err
+		return res, merged, err
 	}
 	res.Refused = append(res.Refused, answer.Refused...)
 	slices.SortFunc(res.Refused, func(a, b Refusal) int { return strings.Compare(a.Path, b.Path) })
@@ -249,17 +266,23 @@ func Push(ctx context.Context, c *Client, brain string) (Result, error) {
 	for _, ch := range answer.Conflicts {
 		ch, ok, err := c.unseal(ch, known)
 		if err != nil {
-			return res, err
+			return res, merged, err
 		}
 		if !ok {
 			continue
 		}
+		if ok, err := st.mergeReminder(brain, ch); err != nil {
+			return res, merged, err
+		} else if ok {
+			merged = true
+			continue
+		}
 		if err := st.conflict(brain, ch); err != nil {
-			return res, err
+			return res, merged, err
 		}
 		res.Conflicts = append(res.Conflicts, ch.Path)
 	}
-	return res, st.saveAt(brain, c.statePath())
+	return res, merged, st.saveAt(brain, c.statePath())
 }
 
 // Resolve ends a conflict keeping this machine's version (pushed next time) or the server's.
@@ -389,6 +412,28 @@ func (st *State) synced(path, sha string) {
 		st.Files[path] = sha
 	}
 	delete(st.Conflicts, path)
+}
+
+// mergeReminder joins the server's version of a reminder with this machine's, when both changed it, so that nobody has
+// to settle a conflict to know that one was done; it is false for any other file.
+func (st *State) mergeReminder(brain string, ch Change) (bool, error) {
+	if _, ok := reminder.IDOf(ch.Path); !ok || ch.Deleted || ch.Sha == "" {
+		return false, nil
+	}
+	target := filepath.Join(brain, ch.Path)
+	data, err := os.ReadFile(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	merged, err := reminder.Merge(ch.Path, data, ch.Content)
+	if err != nil {
+		return false, nil
+	}
+	st.synced(ch.Path, ch.Sha)
+	return true, writeFile(target, merged, "")
 }
 
 // conflict keeps the server's version of a file under .wong/conflicts, leaving this machine's untouched.

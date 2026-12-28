@@ -1,6 +1,7 @@
 package check
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -24,8 +25,14 @@ type repo struct {
 		when time.Time
 	}
 	head struct {
-		branch, sha string
-		when        time.Time
+		branch, sha, full string
+		when              time.Time
+	}
+	// origin is what the repo's origin has, once asked.
+	origin struct {
+		asked bool
+		refs  map[string]string
+		err   error
 	}
 }
 
@@ -73,7 +80,13 @@ func openRepo(dir, ref string) (*repo, error) {
 	for _, sha := range strings.Fields(out) {
 		r.remote[sha] = true
 	}
-	if out, err := git(dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"); err == nil {
+	r.readDeploys()
+	return r, nil
+}
+
+// readDeploys reads the repo's newest version tag and the last commit of its main branch on the remote.
+func (r *repo) readDeploys() {
+	if out, err := git(r.dir, "", "for-each-ref", "--sort=-creatordate", "--count=1", "--format=%(refname:short) %(creatordate:unix)", "refs/tags/v*"); err == nil {
 		if name, unix, ok := strings.Cut(strings.TrimSpace(out), " "); ok {
 			if seconds, err := strconv.ParseInt(unix, 10, 64); err == nil {
 				r.release.name, r.release.when = name, time.Unix(seconds, 0)
@@ -81,7 +94,7 @@ func openRepo(dir, ref string) (*repo, error) {
 		}
 	}
 	for _, ref := range []string{"origin/HEAD", "origin/main", "origin/master"} {
-		out, err := git(dir, "", "log", "-1", "--format=%H %ct", ref)
+		out, err := git(r.dir, "", "log", "-1", "--format=%H %ct", ref)
 		sha, unix, ok := strings.Cut(strings.TrimSpace(out), " ")
 		seconds, perr := strconv.ParseInt(unix, 10, 64)
 		if err != nil || !ok || perr != nil {
@@ -89,14 +102,14 @@ func openRepo(dir, ref string) (*repo, error) {
 		}
 		branch := ref
 		if ref == "origin/HEAD" {
-			if b, err := git(dir, "", "rev-parse", "--abbrev-ref", ref); err == nil {
+			if b, err := git(r.dir, "", "rev-parse", "--abbrev-ref", ref); err == nil {
 				branch = strings.TrimSpace(b)
 			}
 		}
+		r.head.full = sha
 		r.head.branch, r.head.sha, r.head.when = strings.TrimPrefix(branch, "origin/"), sha[:min(len(sha), 7)], time.Unix(seconds, 0)
 		break
 	}
-	return r, nil
 }
 
 func (r *repo) rel(path string) (string, bool) {
@@ -177,4 +190,52 @@ func git(dir, stdin string, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s in %s: %s", args[0], dir, strings.TrimSpace(string(exit.Stderr)))
 	}
 	return string(out), err
+}
+
+// remoteWait is how long a repo's remote has to answer.
+const remoteWait = 5 * time.Second
+
+// originRefs are the version tags and the main branch the repo's origin has now, by name, asked once; none when it has
+// no origin.
+func (r *repo) originRefs(ctx context.Context) (map[string]string, error) {
+	if !r.origin.asked {
+		r.origin.asked = true
+		r.origin.refs, r.origin.err = lsRemote(ctx, r.dir, "HEAD", "refs/heads/"+r.head.branch, "refs/tags/v*")
+	}
+	return r.origin.refs, r.origin.err
+}
+
+// lsRemote lists the refs of a repo's origin that match the patterns, by name, with the commit or tag each is at; none
+// when it has no origin. Git asks the user for no password, in the terminal or in a window: an empty GIT_ASKPASS goes
+// before core.askPass and SSH_ASKPASS, and runs nothing.
+func lsRemote(ctx context.Context, dir string, patterns ...string) (map[string]string, error) {
+	if _, err := git(dir, "", "remote", "get-url", "origin"); err != nil {
+		return nil, nil
+	}
+	ctx, stop := context.WithTimeout(ctx, remoteWait)
+	defer stop()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "ls-remote", "origin"}, patterns...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never")
+	if _, err := git(dir, "", "config", "core.sshCommand"); err != nil && os.Getenv("GIT_SSH_COMMAND")+os.Getenv("GIT_SSH") == "" {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+	}
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	switch {
+	case ctx.Err() != nil:
+		return nil, errors.New("it took too long to answer")
+	case errors.As(err, &exit):
+		why, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+		return nil, errors.New(strings.TrimSpace(why))
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		return nil, err
+	}
+	refs := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if sha, ref, ok := strings.Cut(line, "\t"); ok {
+			refs[ref] = sha
+		}
+	}
+	return refs, nil
 }

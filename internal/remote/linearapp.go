@@ -197,7 +197,7 @@ func linearAppHook(brains Brains, hooks Webhooks, log *slog.Logger) http.Handler
 				err = store.HandOffForget()
 			} else if err == nil {
 				var n int
-				n, _, err = takeIssue(store, ev, log)
+				n, _, _, err = takeIssue(store, ev, log)
 				total += n
 			}
 			if err != nil {
