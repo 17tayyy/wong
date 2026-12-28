@@ -82,6 +82,9 @@ func addReminder(s *Server, machine string, args json.RawMessage) (string, error
 	if r.Waits(reminder.Release) || r.Waits(reminder.Main) {
 		said += " The webhooks count from now; without them, what counts is what comes after a machine with a clone of the repo first looks at it, when a session starts there."
 	}
+	if r.Waits(reminder.Issue) {
+		said += " The webhooks tell when it closes; without them, it comes due once a machine that can read the issue, in Linear or GitHub, looks at it, as when a session starts in the project, and never if none can."
+	}
 	return said, nil
 }
 
