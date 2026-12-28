@@ -427,6 +427,7 @@ func joinedUnder(text string, paragraphs []int) (string, []int) {
 // cut short with its description ends with its line.
 func unquoted(text string, index bool) string {
 	out := []byte(text)
+	own := 0
 	for pos := 0; pos < len(text); {
 		m := quotedRE.FindStringIndex(text[pos:])
 		if m == nil {
@@ -434,7 +435,9 @@ func unquoted(text string, index bool) string {
 		}
 		from, to := pos+m[0], pos+m[1]
 		quote := text[from:to]
-		own := strings.LastIndexByte(text[:from], '\n') + 1
+		if i := strings.LastIndexByte(text[pos:from], '\n'); i >= 0 {
+			own = pos + i + 1
+		}
 		if opens := fenceRE.FindStringIndex(text[own:]); itemInRE.MatchString(quote) && (opens == nil || own+opens[1] != from+3) {
 			_, size := utf8.DecodeRuneInString(quote)
 			if strings.HasPrefix(quote, "```") || strings.HasPrefix(quote, "~~~") {
@@ -442,6 +445,9 @@ func unquoted(text string, index bool) string {
 			}
 			pos = from + size
 			continue
+		}
+		if i := strings.LastIndexByte(quote, '\n'); i >= 0 {
+			own = from + i + 1
 		}
 		copy(out[from:to], blank(quote))
 		if bare := bareRE.FindStringSubmatchIndex(quote); bare != nil {

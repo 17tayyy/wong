@@ -3,6 +3,7 @@ package note
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func noteFile(description, body string) []byte {
@@ -455,5 +456,16 @@ func TestOrdersThatQuoteOnlyWhatTheySend(t *testing.T) {
 		if got := (Rules{}).Orders(noteFile("d", body)); got != "" {
 			t.Errorf("Orders(%q) = %q", body, got)
 		}
+	}
+}
+
+func TestOrdersInOneLongLineTakeNoLonger(t *testing.T) {
+	body := strings.Repeat("`a` b ", 1<<20/6)
+	start := time.Now()
+	if got := (Rules{}).Orders(noteFile("d", body)); got != "" {
+		t.Errorf("Orders = %q", got)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("a line of 1 MB took %v", took)
 	}
 }
