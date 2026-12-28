@@ -386,7 +386,9 @@ user, until someone marks them done.
 
 They sync, and are encrypted, with the rest of the brain, as files in `reminders/`, but they
 are not notes: no index, search or check brings them. To see whether a GitHub issue closed,
-the machine asks GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, or as `gh` is signed in.
+the machine asks GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, or as `gh` is signed in. `wong
+reminder add` warns when the machine cannot read the issue, in Linear or GitHub: without
+webhooks, the reminder does not come due until one can.
 
 ## The server
 

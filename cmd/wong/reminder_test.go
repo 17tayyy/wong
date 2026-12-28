@@ -28,6 +28,14 @@ func TestReminder(t *testing.T) {
 		t.Errorf("an order to the agent passed: %q, %v", out, err)
 	}
 
+	if out, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "Drop the workaround", "--project", "acme", "--when", "issue:ENG-15", "--session", "s 1"); err == nil {
+		t.Errorf("signed with what is no session's id: %q", out)
+	}
+	issue, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "Drop the workaround", "--project", "acme", "--when", "issue:ENG-15")
+	if err != nil || !strings.Contains(issue, "wong: ENG-15 could not be read here: there is no Linear key") || !strings.Contains(issue, "without webhooks, the reminder does not come due") || !strings.Contains(issue, "waits for issue:ENG-15\n") {
+		t.Errorf("an issue this machine cannot read = %q, %v", issue, err)
+	}
+
 	dated, err := runWithInput(t, "", "--brain", brain, "reminder", "add", "See how it went", "--project", "acme", "--when", "2099-12-17")
 	if err != nil {
 		t.Fatal(err)

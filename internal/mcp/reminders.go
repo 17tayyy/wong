@@ -37,8 +37,14 @@ func (s *Server) projectArg(project, repo string) (string, error) {
 }
 
 // signature signs what an agent does over MCP with its session's id, or with the machine its token is of.
-func signature(session, machine string) string {
-	return reminder.BySession(cmp.Or(strings.Join(strings.Fields(session), " "), "on "+machine))
+func signature(session, machine string) (string, error) {
+	if session = strings.TrimSpace(session); session == "" {
+		return reminder.BySession("on " + machine), nil
+	}
+	if err := reminder.ValidSession(session); err != nil {
+		return "", argErr("%v", err)
+	}
+	return reminder.BySession(session), nil
 }
 
 func addReminder(s *Server, machine string, args json.RawMessage) (string, error) {
@@ -53,8 +59,12 @@ func addReminder(s *Server, machine string, args json.RawMessage) (string, error
 	if project == "" {
 		return "", argErr("say which project the reminder is of, with project or repo")
 	}
+	by, err := signature(a.Session, machine)
+	if err != nil {
+		return "", err
+	}
 	now := time.Now()
-	r, err := reminder.New(a.Text, project, a.For, a.When, signature(a.Session, machine), now)
+	r, err := reminder.New(a.Text, project, a.For, a.When, by, now)
 	if errors.Is(err, reminder.ErrInvalid) {
 		return "", argErr("%v", err)
 	}
@@ -117,7 +127,11 @@ func doneReminder(s *Server, machine string, args json.RawMessage) (string, erro
 	if err := decode(args, &a); err != nil {
 		return "", err
 	}
-	r, err := s.store.FinishReminder(machine, strings.TrimSpace(a.ID), signature(a.Session, machine))
+	by, err := signature(a.Session, machine)
+	if err != nil {
+		return "", err
+	}
+	r, err := s.store.FinishReminder(machine, strings.TrimSpace(a.ID), by)
 	if err != nil {
 		return "", err
 	}

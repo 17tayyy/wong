@@ -23,13 +23,16 @@ func (e event) remind(r reminder.Reminder, full string) (reminder.Reminder, bool
 	return r, false
 }
 
-// remindLocal applies an event to left, the reminders of the brain on this machine, and keeps those it made due.
+// remindLocal applies an event to left, the reminders of the brain on this machine, and keeps those it made due, with
+// what their files say by now.
 func remindLocal(brain string, left []reminder.Reminder, ev event, full string) error {
 	var errs error
 	for i, r := range left {
 		if now, ok := ev.remind(r, full); ok {
-			left[i] = now
-			errs = errors.Join(errs, reminder.Save(brain, now))
+			var err error
+			if left[i], err = reminder.Update(brain, now); !errors.Is(err, reminder.ErrNotFound) {
+				errs = errors.Join(errs, err)
+			}
 		}
 	}
 	return errs

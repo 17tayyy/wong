@@ -273,3 +273,23 @@ func TestARemindersOrdersReachNoOtherMachine(t *testing.T) {
 		t.Errorf("once done = %+v", res)
 	}
 }
+
+func TestAnEventKeepsWhatWasDoneMeanwhile(t *testing.T) {
+	_, _, desktop, _ := setup(t)
+	done, gone := leave(t, desktop, "release:acme-api"), leave(t, desktop, "release:acme-api")
+	read := []reminder.Reminder{done, gone}
+	if _, err := reminder.Finish(desktop.brain, done.ID, reminder.BySession("s2"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(desktop.brain, gone.Path())); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := remindLocal(desktop.brain, read, event{Repo: "acme-api", Tag: "v1.4.0", When: time.Now()}, "acme/acme-api"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := left(t, desktop.brain); len(got) != 0 {
+		t.Errorf("left to do = %+v", got)
+	}
+}

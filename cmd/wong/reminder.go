@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,9 @@ import (
 	"github.com/17tayyy/wong/memory/reminder"
 	"github.com/17tayyy/wong/memory/repos"
 )
+
+// issueWait is how long leaving a reminder waits to hear whether the issue it waits for can be read.
+const issueWait = 5 * time.Second
 
 func newReminderCmd(brain *string) *cobra.Command {
 	cmd := &cobra.Command{
@@ -59,7 +63,11 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			} else if known := projectIDs(*brain, reg); !slices.Contains(known, project) {
 				return fmt.Errorf("there is no project %q in the brain; the projects are: %s", project, strings.Join(known, ", "))
 			}
-			r, err := reminder.New(strings.Join(args, " "), project, who, when, signer(session), time.Now())
+			by, err := signer(session)
+			if err != nil {
+				return err
+			}
+			r, err := reminder.New(strings.Join(args, " "), project, who, when, by, time.Now())
 			if err != nil {
 				return err
 			}
@@ -75,6 +83,17 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "wong: %v; the reminder goes by the last fetch here\n", err)
 			} else if len(r.Seen) == 0 && (r.Waits(reminder.Release) || r.Waits(reminder.Main)) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "wong: no repo linked on this machine is %s: without webhooks, what counts is what comes after a machine that has it first looks at it\n", r.Trigger().Ref)
+			}
+			if r.Waits(reminder.Issue) {
+				opts, err := checkOptions(cmd.Context(), *brain, cmd.ErrOrStderr())
+				if err != nil {
+					return err
+				}
+				ctx, stop := context.WithTimeout(cmd.Context(), issueWait)
+				defer stop()
+				if err := check.CanRead(ctx, opts, r.When); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "wong: %s could not be read here: %v; without webhooks, the reminder does not come due until a machine can read it\n", r.Trigger().Ref, err)
+				}
 			}
 			if err := reminder.Save(*brain, r); err != nil {
 				return err
@@ -139,9 +158,13 @@ func newReminderDoneCmd(brain *string) *cobra.Command {
 		Short: "Mark reminders done: they leave the lists, and the brain keeps who did them and when",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			by, err := signer(session)
+			if err != nil {
+				return err
+			}
 			var errs error
 			for _, id := range args {
-				r, err := reminder.Finish(*brain, id, signer(session), time.Now())
+				r, err := reminder.Finish(*brain, id, by, time.Now())
 				if err != nil {
 					errs = errors.Join(errs, err)
 					continue
@@ -161,11 +184,14 @@ func sessionFlag(cmd *cobra.Command, session *string, what string) {
 }
 
 // signer signs what a session did with its id, and what no session did as the user's.
-func signer(session string) string {
+func signer(session string) (string, error) {
 	if session == "" {
-		return reminder.ByUser
+		return reminder.ByUser, nil
 	}
-	return reminder.BySession(session)
+	if err := reminder.ValidSession(session); err != nil {
+		return "", err
+	}
+	return reminder.BySession(session), nil
 }
 
 func registry() (repos.Registry, error) {

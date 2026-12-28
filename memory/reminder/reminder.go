@@ -106,6 +106,8 @@ var (
 	githubRE = regexp.MustCompile(`^[\w.-]+/[\w.-]+#\d+$`)
 	repoRE   = regexp.MustCompile(`^(?:[\w.-]+/)?[\w.-]+$`)
 	idRE     = regexp.MustCompile(`^[a-z0-9]+$`)
+	// sessionRE is the shape of the id of an agent's session.
+	sessionRE = regexp.MustCompile(`^[\w-]{1,128}$`)
 )
 
 // ParseTrigger reads a trigger: nothing, a date (2026-12-17), issue:<ref> with a Linear issue (ENG-15) or a GitHub one
@@ -172,14 +174,14 @@ func (r Reminder) valid() error {
 	return err
 }
 
-// Unfit says why the reminder is not to be kept as it is, as for a note, since its text reaches the agent too: it holds
-// characters nobody sees or orders to the agent. It is "" for one that is fit, and for one already done, which nobody
-// is shown.
+// Unfit says why the reminder is not to be kept as it is, as for a note, since what it says reaches the agent too: it
+// holds characters nobody sees or orders to the agent. It is "" for one that is fit, and for one already done, which
+// nobody is shown.
 func (r Reminder) Unfit(rules note.Rules) string {
 	if r.Finished != nil {
 		return ""
 	}
-	texts := []string{r.Text, r.When}
+	texts := []string{r.Text, r.When, r.By, r.Project, r.For}
 	if r.Happened != nil {
 		texts = append(texts, r.Happened.What)
 	}
@@ -193,6 +195,14 @@ func (r Reminder) Unfit(rules note.Rules) string {
 
 // BySession signs what a session of an agent did, by its id.
 func BySession(id string) string { return strings.TrimSpace("session " + id) }
+
+// ValidSession fails for what is not the id of a session, which would sign with any text.
+func ValidSession(id string) error {
+	if !sessionRE.MatchString(id) {
+		return fmt.Errorf("%w: the session's id has only letters, digits, - and _, up to 128; leave it out if you do not know it", ErrInvalid)
+	}
+	return nil
+}
 
 func newID() string {
 	const letters = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -353,6 +363,29 @@ func Save(brain string, r Reminder) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(brain, filepath.FromSlash(r.Path())), data, 0o644)
+}
+
+// Update writes what was learned of a reminder that was read a while ago, joined with what its file says by now, such as
+// that someone did it, and returns the two as one. It fails with ErrNotFound when the file is gone.
+func Update(brain string, r Reminder) (Reminder, error) {
+	kept, err := os.ReadFile(filepath.Join(brain, filepath.FromSlash(r.Path())))
+	if errors.Is(err, fs.ErrNotExist) {
+		return r, fmt.Errorf("%w: %s is gone", ErrNotFound, r.Path())
+	}
+	if err != nil {
+		return r, err
+	}
+	data, err := r.Marshal()
+	if err != nil {
+		return r, err
+	}
+	if data, err = Merge(r.Path(), kept, data); err != nil {
+		return r, err
+	}
+	if r, err = Parse(r.Path(), data); err != nil {
+		return r, err
+	}
+	return r, Save(brain, r)
 }
 
 // Finish marks a reminder of the brain done, keeping who did it and when.

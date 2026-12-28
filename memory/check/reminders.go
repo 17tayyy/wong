@@ -19,17 +19,14 @@ import (
 
 // Reminders returns the reminders left to do of opts.Project, or of every one, after looking at whether what they wait
 // for has happened; it keeps in the brain the ones it did for. One made without a clone of its repo at hand, as over
-// MCP, takes what the repo has the first time it is looked at with one, so that what comes next counts. The error says
-// what could not be looked at, and comes with the reminders all the same.
+// MCP, takes what the repo has the first time it is looked at with one, so that what comes next counts. What the brain
+// learned meanwhile, such as that someone did one, stays. The error says what could not be looked at, and comes with the
+// reminders all the same.
 func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 	left, err := reminder.Load(opts.Brain, opts.Project)
 	errs := []error{err}
 	issues := map[string]Issue{}
-	for _, from := range []struct {
-		name   string
-		reader IssueReader
-		github bool
-	}{{"Linear", opts.Tracker, false}, {"GitHub", opts.GitHub, true}} {
+	for _, from := range issueSources(opts) {
 		var refs []string
 		for _, r := range left {
 			if ref := r.Trigger().Ref; r.Waits(reminder.Issue) && reminder.GitHubIssue(ref) == from.github && !slices.Contains(refs, ref) {
@@ -39,15 +36,9 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 		if len(refs) == 0 {
 			continue
 		}
-		if from.reader == nil {
-			errs = append(errs, fmt.Errorf("the %s issues the reminders wait for: there is no %[1]s key to read them with", from.name))
-			continue
-		}
-		found, err := from.reader.Issues(ctx, refs)
+		found, err := from.read(ctx, refs)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the %s issues the reminders wait for: %w", from.name, err))
-		} else if gone := slices.DeleteFunc(refs, func(ref string) bool { _, ok := found[ref]; return ok }); len(gone) > 0 {
-			errs = append(errs, fmt.Errorf("the %s issues the reminders wait for: %s not found", from.name, strings.Join(gone, ", ")))
 		}
 		maps.Copy(issues, found)
 	}
@@ -55,7 +46,8 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 	if slices.ContainsFunc(left, func(r reminder.Reminder) bool { return r.Waits(reminder.Release) || r.Waits(reminder.Main) }) {
 		checkouts = openCheckouts(opts.Repos)
 	}
-	for i, r := range left {
+	kept := left[:0]
+	for _, r := range left {
 		now, happened := r, false
 		if issue, ok := issues[r.Trigger().Ref]; ok {
 			now, happened = IssueReminder(r, issue)
@@ -80,11 +72,57 @@ func Reminders(ctx context.Context, opts Options) ([]reminder.Reminder, error) {
 			}
 		}
 		if changed {
-			left[i] = now
-			errs = append(errs, reminder.Save(opts.Brain, now))
+			now, err = reminder.Update(opts.Brain, now)
+			if errors.Is(err, reminder.ErrNotFound) {
+				continue
+			}
+			errs = append(errs, err)
+		}
+		if now.Finished == nil {
+			kept = append(kept, now)
 		}
 	}
-	return left, errors.Join(errs...)
+	return kept, errors.Join(errs...)
+}
+
+// issueSource is where the issues of one kind are read, with a nil reader when there is no way to.
+type issueSource struct {
+	name   string
+	reader IssueReader
+	github bool
+}
+
+func issueSources(opts Options) []issueSource {
+	return []issueSource{{"Linear", opts.Tracker, false}, {"GitHub", opts.GitHub, true}}
+}
+
+// read returns the issues it finds among refs; the error says which it did not, or why.
+func (s issueSource) read(ctx context.Context, refs []string) (map[string]Issue, error) {
+	if s.reader == nil {
+		return nil, fmt.Errorf("there is no %s key to ask with", s.name)
+	}
+	found, err := s.reader.Issues(ctx, refs)
+	if err != nil {
+		return found, err
+	}
+	if gone := slices.DeleteFunc(slices.Clone(refs), func(ref string) bool { _, ok := found[ref]; return ok }); len(gone) > 0 {
+		return found, fmt.Errorf("%s not found", strings.Join(gone, ", "))
+	}
+	return found, nil
+}
+
+// CanRead asks once for the issue a trigger waits for, and fails with why it could not be read; nil for any other trigger.
+func CanRead(ctx context.Context, opts Options, when string) error {
+	t, err := reminder.ParseTrigger(when)
+	if err != nil || t.Kind != reminder.Issue {
+		return nil
+	}
+	for _, from := range issueSources(opts) {
+		if from.github == reminder.GitHubIssue(t.Ref) {
+			_, err = from.read(ctx, []string{t.Ref})
+		}
+	}
+	return err
 }
 
 // IssueReminder is the reminder once the issue it waits for closes, done or cancelled, and says which.

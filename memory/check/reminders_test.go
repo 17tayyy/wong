@@ -436,3 +436,63 @@ func TestRemindersComeWithoutWhatCouldNotBeRead(t *testing.T) {
 		t.Errorf("left = %+v, %v", left, err)
 	}
 }
+
+// meanwhile reads the issues while something else happens to the brain.
+type meanwhile struct {
+	issuesByRef
+	happens func()
+}
+
+func (m meanwhile) Issues(ctx context.Context, refs []string) (map[string]Issue, error) {
+	m.happens()
+	return m.issuesByRef.Issues(ctx, refs)
+}
+
+func TestAReminderDoneWhileTheIssuesAreReadStaysDone(t *testing.T) {
+	f := newFixture(t)
+	closed := issuesByRef{}
+	for _, ref := range []string{"ENG-15", "ENG-16", "ENG-17"} {
+		closed[ref] = Issue{ref, "Done", "completed", date("2026-12-10")}
+	}
+	done, gone, still := remind(t, f, "issue:ENG-15", "2026-12-01"), remind(t, f, "issue:ENG-16", "2026-12-02"), remind(t, f, "issue:ENG-17", "2026-12-03")
+
+	left, err := Reminders(context.Background(), f.options(meanwhile{closed, func() {
+		if _, err := reminder.Finish(f.brain, done.ID, reminder.BySession("s2"), date("2026-12-11")); err != nil {
+			t.Error(err)
+		}
+		if err := os.Remove(filepath.Join(f.brain, gone.Path())); err != nil {
+			t.Error(err)
+		}
+	}}))
+
+	if err != nil || len(left) != 1 || left[0].ID != still.ID || left[0].State(time.Now()) != reminder.Due {
+		t.Errorf("left = %+v, %v", left, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(f.brain, done.Path())); !strings.Contains(string(data), "done:\n  by: session s2\n") || !strings.Contains(string(data), "ENG-15 was completed") {
+		t.Errorf("the brain keeps %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(f.brain, gone.Path())); err == nil {
+		t.Error("a reminder that was deleted came back")
+	}
+}
+
+func TestCanReadSaysWhyAnIssueCannotBeRead(t *testing.T) {
+	f := newFixture(t)
+	some := f.options(issuesByRef{"ENG-15": {"ENG-15", "In Progress", "started", time.Time{}}})
+	some.GitHub = brokenReader{}
+	for _, tt := range []struct {
+		opts       Options
+		when, want string
+	}{
+		{some, "issue:ENG-15", ""},
+		{some, "issue:ENG-99", "ENG-99 not found"},
+		{some, "issue:acme/acme-api#15", "offline"},
+		{f.options(nil), "issue:ENG-15", "there is no Linear key"},
+		{f.options(nil), "release:acme-api", ""},
+		{f.options(nil), "", ""},
+	} {
+		if err := CanRead(context.Background(), tt.opts, tt.when); (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: %v, want %q", tt.when, err, tt.want)
+		}
+	}
+}
