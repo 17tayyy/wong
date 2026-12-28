@@ -134,6 +134,9 @@ func (s *Store) Undo(seq int64, machine string) error {
 	if ok && !prev.Deleted {
 		up.Sha, up.Content = prev.Sha, content
 	}
+	if err := s.allFit([]Upload{up}); err != nil {
+		return err
+	}
 	_, conflicts, err := s.Apply(machine, []Upload{up})
 	if err == nil && len(conflicts) > 0 {
 		err = fmt.Errorf("%s: %w", v.Path, ErrNotLatest)
@@ -150,6 +153,9 @@ func (s *Store) Restore(seq int64, base, machine string) error {
 	up := Upload{Path: v.Path, Base: base, Modified: time.Now().UTC().Format(time.RFC3339Nano)}
 	if !v.Deleted {
 		up.Sha, up.Content = v.Sha, content
+	}
+	if err := s.allFit([]Upload{up}); err != nil {
+		return err
 	}
 	_, conflicts, err := s.Apply(machine, []Upload{up})
 	if err == nil && len(conflicts) > 0 {
@@ -184,6 +190,9 @@ func (s *Store) UndoOp(op, machine string) (string, error) {
 			up.Sha, up.Content = prev.Sha, content
 		}
 		ups = append(ups, up)
+	}
+	if err := s.allFit(ups); err != nil {
+		return "", err
 	}
 	undo := NewOp("undo")
 	conflicts, err := s.ApplyOp(machine, undo, ups)

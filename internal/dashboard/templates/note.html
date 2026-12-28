@@ -23,17 +23,17 @@
     <div class="prop"><span class="k">{{icon "globe"}}Scope</span><span class="v">{{with .Note.Scope}}{{.}}{{else}}<span class="muted">Empty</span>{{end}}</span></div>
     <div class="prop"><span class="k">{{icon "folder"}}File</span><span class="v"><code class="chip">{{.Path}}</code></span></div>
   </div>
-  {{if .Archived}}<div class="callout gray archived-note" role="note">{{icon "archive"}}<div><p><b>This note is archived.</b> It stays out of MEMORY.md, checks and searches, and agents leave it alone until someone asks for it.</p><form method="post" action="/unarchive/{{.Path}}"><button class="btn small">{{icon "archive-restore"}}Bring it back</button></form></div></div>{{end}}
+  {{if .Archived}}<div class="callout gray archived-note" role="note">{{icon "archive"}}<div><p><b>This note is archived.</b> It stays out of MEMORY.md and searches, and agents leave it alone until someone asks for it. A check only looks in it for characters nobody sees and orders to the agent.</p><form method="post" action="/unarchive/{{.Path}}"><button class="btn small">{{icon "archive-restore"}}Bring it back</button></form></div></div>{{end}}
   {{if not .Valid}}<div class="callout red" role="note">{{icon "triangle-alert"}}<p><b>The frontmatter of this file does not parse.</b> Fix it in the Markdown view; until then the page cannot be edited in place.</p></div>{{end}}
   {{with .Issues}}
   <div class="callout {{if $.Entry.Stale}}red{{else}}yellow{{end}}" role="note">
     {{icon "triangle-alert"}}
     <div>
       {{if eq (len .) 1}}{{with index . 0}}
-      <p><b>{{if eq .Severity "stale"}}This note contradicts its source.{{else}}This note may be out of date.{{end}}</b> {{.Message}}.</p>
+      <p><b>{{if eq .Severity "stale"}}This note contradicts its source.{{else if .Unfit}}This note would be refused today.{{else}}This note may be out of date.{{end}}</b> {{.Message}}.</p>
       <p class="muted">{{.Ref}} · found by {{.Source}}.</p>
       {{end}}{{else}}
-      <p><b>{{if $.Entry.Stale}}This note contradicts its sources{{else}}This note may be out of date{{end}}</b> · {{len .}} findings</p>
+      <p><b>{{if $.Entry.Stale}}This note contradicts its sources{{else if $.Entry.Unfit}}This note would be refused today{{else}}This note may be out of date{{end}}</b> · {{len .}} findings</p>
       <ul class="findings">{{range .}}<li>{{.Message}} <span class="muted">· {{.Ref}} · {{.Source}}</span></li>{{end}}</ul>
       {{end}}
       <p class="muted">The agent working on this project fixes it with the maintain-brain skill, or you can fix the text here.</p>

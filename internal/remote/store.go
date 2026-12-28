@@ -11,6 +11,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/17tayyy/wong/memory/note"
 )
 
 const schema = `
@@ -167,6 +169,9 @@ type Store struct {
 	limits   Limits
 	cloud    *CloudAIs
 	standing standingCache
+	// rules are how the notes are checked for orders to the agent; mirror takes what is pushed without checking it.
+	rules  note.Rules
+	mirror bool
 }
 
 func Open(file string) (*Store, error) {
