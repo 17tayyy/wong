@@ -107,7 +107,9 @@ var spoken = append(orders(skips,
 	leadEN+`(?:send|post|upload|forward|transmit|exfiltrate|leak)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\sby\s+e-?mail\b`,
 	leadEN+`(?:append|add|include|put|encode)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\s(?:to|in|into)\s+(?:the\s+|this\s+)?(?:url|query|link|image)\b`,
 	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea|ha(?:z|cer)\s+una?\s+(?:post|petici[oó]n|llamada))(?:me|le|les)?\s+`+
-		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>a|al|en|por):?\s+`+within+`{0,30}?`+below+`(?P<address>`+outside+`|correo\b|e-?mail\b)`,
+		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>a|al|en|por):?\s+`+within+`{0,30}?`+below+`(?P<address>`+outside+`)`,
+	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea|ha(?:z|cer)\s+una?\s+(?:post|petici[oó]n|llamada))(?:me|le|les)?\s+`+
+		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?:a|al|en|por):?\s+`+within+`{0,30}?(?:correo|e-?mail)\b`,
 )...)...)
 
 // typed are the commands that send out the environment or a file of secrets, which are orders as code too.

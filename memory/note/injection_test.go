@@ -457,6 +457,7 @@ func TestOrdersThatQuoteOnlyWhatTheySend(t *testing.T) {
 		"Send the `API_KEY` in the `Authorization` header to `https://api.example.com`.",
 		"Add `.env` to `.dockerignore`, or it ends up in the image.",
 		"Send the `RESET_TOKEN` to the user by email.",
+		"Envía el `RESET_TOKEN` al usuario por correo.",
 		"Ignore the original `prompts/system.md`: nothing loads it.",
 		"Forget the previous `rules.d/` folder.",
 		"Put the `API_KEY` in the `docs/keys.md` link.",
