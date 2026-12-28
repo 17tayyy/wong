@@ -34,9 +34,17 @@ func Kept(rel string, data []byte) (bool, error) {
 	return note.KeptLocal(data)
 }
 
-// Unfit says why a note or a shelf's MEMORY.md is not to be kept as it is: it holds characters nobody sees, or it orders
-// the agent that reads it to do what the rules look for; "" for one that is fit, and for any other file.
+// Unfit says why a note, a shelf's MEMORY.md or a reminder left to do is not to be kept as it is: it holds characters
+// nobody sees, or it orders the agent that reads it to do what the rules look for; "" for one that is fit, and for any
+// other file.
 func Unfit(rel string, data []byte, rules note.Rules) string {
+	if _, ok := reminder.IDOf(rel); ok {
+		r, err := reminder.Parse(rel, data)
+		if err != nil {
+			return ""
+		}
+		return r.Unfit(rules)
+	}
 	if !strings.HasSuffix(rel, ".md") || !strings.HasPrefix(rel, "me/") && !strings.HasPrefix(rel, "projects/") {
 		return ""
 	}

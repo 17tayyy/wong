@@ -64,8 +64,11 @@ func (s *Store) reminders(project string) ([]reminder.Reminder, map[string]strin
 	return reminder.Left(all, project), shas, rows.Err()
 }
 
-// SaveReminder keeps a new reminder.
+// SaveReminder keeps a new reminder, unless it holds characters nobody sees or orders to the agent.
 func (s *Store) SaveReminder(machine string, r reminder.Reminder) error {
+	if why := r.Unfit(s.rules); why != "" {
+		return refuse(ErrUnfit, "The reminder did not save: %s.", why)
+	}
 	return s.saveReminder(machine, r, "")
 }
 

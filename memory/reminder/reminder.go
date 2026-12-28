@@ -19,6 +19,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/secrets"
 )
 
@@ -169,6 +170,25 @@ func (r Reminder) valid() error {
 	}
 	_, err := ParseTrigger(r.When)
 	return err
+}
+
+// Unfit says why the reminder is not to be kept as it is, as for a note, since its text reaches the agent too: it holds
+// characters nobody sees or orders to the agent. It is "" for one that is fit, and for one already done, which nobody
+// is shown.
+func (r Reminder) Unfit(rules note.Rules) string {
+	if r.Finished != nil {
+		return ""
+	}
+	texts := []string{r.Text, r.When}
+	if r.Happened != nil {
+		texts = append(texts, r.Happened.What)
+	}
+	for _, text := range texts {
+		if why := rules.RefuseNote(&note.Note{Body: text}); why != "" {
+			return why
+		}
+	}
+	return ""
 }
 
 // BySession signs what a session of an agent did, by its id.

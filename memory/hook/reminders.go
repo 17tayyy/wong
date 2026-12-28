@@ -16,7 +16,7 @@ import (
 const remindersWait = 5 * time.Second
 
 // reminders says how the session leaves a reminder, and adds the project's that are due: the agent's, and the user's when
-// no other place shows them. The commands carry the session's id, since not every agent says it to what it runs.
+// no other place shows them. Of one that would be refused today, it says why instead of its text. The commands carry the session's id, since not every agent says it to what it runs.
 func reminders(ctx context.Context, b *strings.Builder, in Input, env Env, project string) {
 	session := ""
 	if sessionRE.MatchString(in.SessionID) {
@@ -34,8 +34,13 @@ func reminders(ctx context.Context, b *strings.Builder, in Input, env Env, proje
 	}
 	now := time.Now()
 	due := map[string][]string{}
+	var unfit []check.Finding
 	for _, r := range left {
 		if r.State(now) != reminder.Due {
+			continue
+		}
+		if why := r.Unfit(env.Rules); why != "" {
+			unfit = append(unfit, check.Finding{Note: r.Path(), Message: why})
 			continue
 		}
 		line := "- " + r.ID + ": " + r.Text
@@ -44,6 +49,7 @@ func reminders(ctx context.Context, b *strings.Builder, in Input, env Env, proje
 		}
 		due[r.For] = append(due[r.For], line)
 	}
+	warnUnfit(b, unfit)
 	done := fmt.Sprintf("`%s reminder done <id>%s`", product.Name, session)
 	if lines := due[reminder.ForUser]; len(lines) > 0 && product.SessionShowsUserReminders {
 		fmt.Fprintf(b, "\n%s: reminders for the user in this project are due. Tell the user about them before you start on their request, and once they "+

@@ -42,7 +42,8 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			"  issue:acme/acme-api#15    the GitHub issue closes\n" +
 			"  release:acme-api          the repo gets its next v* tag\n" +
 			"  main:acme-api             the repo's main branch gets new commits\n\n" +
-			"A repo is named by its folder, or by its owner/name on GitHub.",
+			"A repo is named by its folder, or by its owner/name on GitHub.\n\n" +
+			"Like wong note write, it refuses text with characters nobody sees or orders to the agent.",
 		Example: `  wong reminder add "Delete the note on the old webhook" --when issue:ENG-15
   wong reminder add "See how the trial went" --when 2026-12-17 --for user`,
 		Args: cobra.MinimumNArgs(1),
@@ -61,6 +62,13 @@ func newReminderAddCmd(brain *string) *cobra.Command {
 			r, err := reminder.New(strings.Join(args, " "), project, who, when, signer(session), time.Now())
 			if err != nil {
 				return err
+			}
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
+			if why := r.Unfit(rules); why != "" {
+				return fmt.Errorf("the reminder was not left: %s; if you are an agent, tell the user so, with this reason", why)
 			}
 			r = r.In(time.Local)
 			if r.Seen, err = check.Seen(cmd.Context(), reg, r.When); err != nil {

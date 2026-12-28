@@ -342,6 +342,10 @@ seal` waits until the notes the server already holds pass, the ones you moved in
 What a pull brings is not checked again. `wong check` lists the notes, archived ones and
 `MEMORY.md` included, already in the brain that would not pass, and changes none.
 
+A [reminder](#reminders) reaches the agent too, so it is checked when it is left and on a
+push. When a session starts, one already in the brain that would not pass shows as a warning
+with the reason, instead of its text, until it is marked done.
+
 `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
 machine and on the server. A browser that opens a sealed brain follows the server's. The
 first check cannot be turned off.
