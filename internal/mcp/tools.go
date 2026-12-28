@@ -157,8 +157,8 @@ var tools = []tool{
 	{
 		Name:  "archive_note",
 		Title: "Archive a note",
-		Description: "Move a note no longer needed into its shelf's archive: out of MEMORY.md, checks and searches, still synced " +
-			"and linked, until someone asks for it. Only once the user agreed. Set back to bring an archived note back.",
+		Description: "Move a note no longer needed into its shelf's archive: out of MEMORY.md and searches, still synced and " +
+			"linked, until someone asks for it. A check only looks in it for characters nobody sees and orders to the agent. Only once the user agreed. Set back to bring an archived note back.",
 		InputSchema: object([]string{"note"}, map[string]any{
 			"note": str(noteArg),
 			"back": map[string]any{"type": "boolean", "description": "Bring an archived note back to its shelf instead."},
