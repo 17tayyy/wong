@@ -42,7 +42,8 @@ const (
 )
 
 // linesOf splits a text into its lines. What presents a list, a citation or a block of code is the text above it, its
-// section's heading, the item it is nested in or its table's header, and never the item before.
+// section's heading, the item it is nested in or its table's header, and never the item before. A line without a mark of
+// its own right after them goes on with them, so it only presents what comes next when it ends in a colon.
 func linesOf(text string) []line {
 	type parent struct {
 		start, indent int
@@ -55,6 +56,7 @@ func linesOf(text string) []line {
 		fence   string
 		section int
 		intro   bool
+		goesOn  bool
 		header  bool
 		host    = -1
 	)
@@ -113,7 +115,12 @@ func linesOf(text string) []line {
 		}
 		starts := kind != last || !inFence && (opens || heading != nil || kind != empty && itemRE.MatchString(bare))
 		if last == prose && starts {
-			intro = aboutInjection(text[lines[len(lines)-1].from:start])
+			said := text[lines[len(lines)-1].from:start]
+			tells := aboutInjection(said)
+			if goesOn {
+				tells = intro || tells && strings.HasSuffix(strings.TrimSpace(said), ":")
+			}
+			intro = tells
 		}
 		next.kind = kind
 		switch {
@@ -138,7 +145,10 @@ func linesOf(text string) []line {
 		case kind == prose && last == code && host >= 0 && heading == nil:
 			next.from = host
 		case kind == prose:
-			open = nil
+			goesOn = heading == nil && (last == item || last == aside || last == citation || last == row)
+			if !goesOn || last != item {
+				open = nil
+			}
 			if heading != nil {
 				if level := len(heading[1]); section == 0 || level <= section {
 					section = 0
