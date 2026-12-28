@@ -105,6 +105,11 @@ func (rt *runtime) start(_ js.Value, args []js.Value) any {
 		if st, err := client.Standing(ctx); err == nil {
 			opened.Plain.SetStanding(st)
 		}
+		if rules, err := client.ServerRules(ctx); err == nil {
+			opened.Plain.SetRules(rules)
+		} else {
+			rt.log.Warn("the server's rules for the notes", "err", err)
+		}
 		session, err := opened.Plain.NewSession("you")
 		if err != nil {
 			rt.fail(err)

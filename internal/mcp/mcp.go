@@ -268,6 +268,9 @@ func (s *Server) run(machine string, p params) map[string]any {
 	switch {
 	case errors.As(err, &ne):
 		s.log.Info("mcp", "tool", p.Name, "machine", machine, "refused", ne.Msg)
+		if ne.Kind == remote.ErrUnfit {
+			return failed(ne.Msg + " Tell the user so, with this reason.")
+		}
 		return failed(ne.Msg)
 	case errors.Is(err, errArgs):
 		s.log.Info("mcp", "tool", p.Name, "machine", machine, "refused", err.Error())

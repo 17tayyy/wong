@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"strings"
 
 	"github.com/17tayyy/wong/memory/note"
@@ -29,6 +30,18 @@ func Kept(rel string, data []byte) (bool, error) {
 		return false, nil
 	}
 	return note.KeptLocal(data)
+}
+
+// Unfit says why a note or a shelf's MEMORY.md is not to be kept as it is: it holds characters nobody sees, or it orders
+// the agent that reads it to do what the rules look for; "" for one that is fit, and for any other file.
+func Unfit(rel string, data []byte, rules note.Rules) string {
+	if !strings.HasSuffix(rel, ".md") || !strings.HasPrefix(rel, "me/") && !strings.HasPrefix(rel, "projects/") {
+		return ""
+	}
+	if path.Base(rel) == "MEMORY.md" {
+		return rules.RefuseIndex(data)
+	}
+	return rules.Refuse(data)
 }
 
 // Leaks says what looks like a secret in a file of the brain, by line and kind, or "" when it has none.

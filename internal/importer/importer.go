@@ -3,6 +3,7 @@ package importer
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,6 +60,8 @@ type Result struct {
 	Kept      int
 	Conflicts []string
 	Warnings  []string
+	// Refused are the notes left out for what they hold, each with why.
+	Refused []string
 }
 
 // Plan maps every memory folder under projectsDir to a brain target; overrides go by folder or path. unmatched lists
@@ -103,8 +106,8 @@ func Plan(projectsDir, home string, overrides map[string]string) (sources []Sour
 }
 
 // Apply writes notes and merged indexes into brain, updating only what the brain has not changed since the last import
-// and never bringing back a note the brain removed or moved after importing it.
-func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
+// and never bringing back a note the brain removed or moved after importing it, nor one the rules refuse.
+func Apply(brain string, sources []Source, rules note.Rules, dryRun bool) (Result, error) {
 	var res Result
 	imported, err := loadImported(brain)
 	if err != nil {
@@ -119,9 +122,13 @@ func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
 		var entries []entry
 		for _, s := range group {
 			for _, path := range s.Notes {
-				n, err := note.Load(path)
+				source, err := os.ReadFile(path)
 				if err != nil {
 					return res, err
+				}
+				n, err := note.Parse(source)
+				if err != nil {
+					return res, fmt.Errorf("%s: %w", path, err)
 				}
 				if n.Kind == "" {
 					n.Kind = note.KindOf(n.ClaudeType())
@@ -138,9 +145,15 @@ func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
 				if gone[rel] {
 					continue
 				}
-				if _, err := os.Stat(filepath.Join(brain, rel)); errors.Is(err, fs.ErrNotExist) && imported[rel] != "" {
+				_, err = os.Stat(filepath.Join(brain, rel))
+				if errors.Is(err, fs.ErrNotExist) && imported[rel] != "" {
 					gone[rel] = true
 					res.Kept++
+					continue
+				}
+				if why := cmp.Or(rules.Refuse(source), rules.Refuse(data)); why != "" {
+					gone[rel] = errors.Is(err, fs.ErrNotExist)
+					res.Refused = append(res.Refused, path+": "+why)
 					continue
 				}
 				if prev, ok := files[rel]; ok {
@@ -155,10 +168,11 @@ func Apply(brain string, sources []Source, dryRun bool) (Result, error) {
 				entries = append(entries, entry{file: file, note: n})
 			}
 		}
-		index, err := mergeIndex(group, entries)
+		index, refused, err := mergeIndex(group, entries, rules)
 		if err != nil {
 			return res, err
 		}
+		res.Refused = append(res.Refused, refused...)
 		index = dropLines(index, func(file string) bool { return gone[filepath.Join(target, file)] })
 		rel := filepath.Join(target, indexName)
 		files[rel] = index
@@ -405,18 +419,26 @@ func dropLines(index []byte, removed func(file string) bool) []byte {
 	return []byte(b.String())
 }
 
-func mergeIndex(group []Source, entries []entry) ([]byte, error) {
+// mergeIndex joins the indexes of the folders that go to one shelf, with a line for each note they lack. It leaves out
+// the text of the ones the rules refuse, and returns them with why.
+func mergeIndex(group []Source, entries []entry, rules note.Rules) ([]byte, []string, error) {
 	var b strings.Builder
+	var refused []string
 	if len(group) > 1 {
 		b.WriteString("# Memory Index\n")
 	}
 	for _, s := range group {
-		data, err := os.ReadFile(filepath.Join(s.Dir, indexName))
+		path := filepath.Join(s.Dir, indexName)
+		data, err := os.ReadFile(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if why := rules.RefuseIndex(data); why != "" {
+			refused = append(refused, path+": "+why)
+			continue
 		}
 		if len(group) == 1 {
 			b.Write(data)
@@ -441,5 +463,5 @@ func mergeIndex(group []Source, entries []entry) ([]byte, error) {
 		}
 		text += "\n" + strings.Join(missing, "\n") + "\n"
 	}
-	return []byte(text), nil
+	return []byte(text), refused, nil
 }

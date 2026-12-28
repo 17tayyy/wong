@@ -51,9 +51,12 @@ type Options struct {
 	Confused map[string]string
 	// Cache, when set, keeps when each cited file last changed in git, from one check to the next.
 	Cache *Cache
+	// Rules are how the notes are checked for orders to the agent that reads them.
+	Rules note.Rules
 }
 
 type Report struct {
+	// Notes counts the notes looked at, and the archived ones and each MEMORY.md with something to tell.
 	Notes    int
 	Findings []Finding
 	Skipped  []string
@@ -85,15 +88,17 @@ type checker struct {
 	issues  map[string]Issue
 	cache   *Cache
 	ref     string
-	// broken are the notes that do not parse, which the rest of the check leaves out.
+	// broken is what is wrong with the files the rest of the check leaves out: the notes that do not parse, the archived
+	// ones and each MEMORY.md.
 	broken []Finding
+	rules  note.Rules
 }
 
 func Run(ctx context.Context, opts Options) (Report, error) {
 	var rep Report
 	c := &checker{names: map[string]bool{}, tags: map[string]int{}, own: map[string][]*repo{}, commits: map[*repo]map[string]string{}}
 	c.home, _ = os.UserHomeDir()
-	c.brain, c.cache, c.ref = opts.Brain, opts.Cache, opts.Ref
+	c.brain, c.cache, c.ref, c.rules = opts.Brain, opts.Cache, opts.Ref, opts.Rules
 	if c.cache == nil {
 		c.cache = OpenCache("")
 	}
@@ -102,7 +107,11 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	rep.Notes = len(notes)
+	apart := map[string]bool{}
+	for _, f := range c.broken {
+		apart[f.Note] = true
+	}
+	rep.Notes = len(notes) + len(apart)
 
 	for _, id := range slices.Sorted(maps.Keys(opts.Repos)) {
 		for _, dir := range opts.Repos[id] {
@@ -187,44 +196,67 @@ func (c *checker) load(brain, project, only string) ([]loaded, error) {
 	}
 	var notes []loaded
 	for _, abs := range dirs {
+		dir, _ := filepath.Rel(brain, abs)
+		wanted := func(rel string) bool {
+			return (project == "" || dir == filepath.Join("projects", project)) && (only == "" || rel == only)
+		}
 		archived, err := filepath.Glob(filepath.Join(abs, "archive", "*.md"))
 		if err != nil {
 			return nil, err
 		}
 		for _, path := range archived {
-			if n, err := note.Load(path); err == nil && filepath.Base(path) != "MEMORY.md" {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if rel := filepath.Join(dir, "archive", filepath.Base(path)); wanted(rel) {
+				c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+			}
+			if n, err := note.Parse(data); err == nil && filepath.Base(path) != "MEMORY.md" {
 				c.names[n.Name] = true
 				c.names[strings.TrimSuffix(filepath.Base(path), ".md")] = true
 			}
 		}
-		dir, _ := filepath.Rel(brain, abs)
 		paths, err := filepath.Glob(filepath.Join(abs, "*.md"))
 		if err != nil {
 			return nil, err
 		}
 		for _, path := range paths {
+			rel := filepath.Join(dir, filepath.Base(path))
+			data, err := os.ReadFile(path)
 			if filepath.Base(path) == "MEMORY.md" {
+				if err == nil && wanted(rel) {
+					c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+				}
 				continue
 			}
-			n, err := note.Load(path)
 			if err != nil {
-				c.broken = append(c.broken, Finding{filepath.Join(dir, filepath.Base(path)), Stale, "format", "the note does not parse: " + err.Error()})
+				c.broken = append(c.broken, Finding{rel, Stale, "format", "the note does not parse: " + err.Error()})
+				continue
+			}
+			n, err := note.Parse(data)
+			if err != nil {
+				c.broken = append(c.broken, Finding{rel, Stale, "format", fmt.Sprintf("the note does not parse: %s: %v", path, err)})
+				if wanted(rel) {
+					c.broken = append(c.broken, unfit(rel, data, c.rules)...)
+				}
 				continue
 			}
 			info, err := os.Stat(path)
 			if err != nil {
 				return nil, err
 			}
-			rel := filepath.Join(dir, filepath.Base(path))
 			c.names[n.Name] = true
 			c.names[strings.TrimSuffix(filepath.Base(path), ".md")] = true
 			for _, t := range n.Tags {
 				c.tags[t]++
 			}
-			if project != "" && dir != filepath.Join("projects", project) || only != "" && rel != only {
+			if !wanted(rel) {
 				continue
 			}
-			notes = append(notes, newLoaded(rel, n, info.ModTime()))
+			l := newLoaded(rel, n, info.ModTime())
+			l.doubts = append(l.doubts, unfit(rel, data, c.rules)...)
+			notes = append(notes, l)
 		}
 	}
 	if only != "" && len(notes) == 0 {

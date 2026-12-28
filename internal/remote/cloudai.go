@@ -102,6 +102,7 @@ func (c *CloudAIs) run(store *Store, machine string, do func(*Store) error) (ok 
 		if err != nil {
 			return true, err
 		}
+		opened.Plain.SetRules(store.rules)
 		o = &cloudBrain{Opened: opened}
 		c.open[store] = o
 	}

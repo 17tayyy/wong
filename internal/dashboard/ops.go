@@ -173,6 +173,16 @@ func (d *Dashboard) undoOp(w http.ResponseWriter, r *http.Request, machine strin
 		http.Redirect(w, r, "/changes/"+strconv.FormatInt(vs[0].Seq, 10)+"?error=later", http.StatusSeeOther)
 		return
 	}
+	var ne *remote.NoteError
+	if errors.As(err, &ne) && ne.Kind == remote.ErrUnfit {
+		if wantsJSON(r) {
+			d.refused(w, err)
+			return
+		}
+		r.SetPathValue("seq", strconv.FormatInt(vs[0].Seq, 10))
+		d.showChange(w, r, machine, ne)
+		return
+	}
 	if err != nil {
 		d.fail(w, err)
 		return
