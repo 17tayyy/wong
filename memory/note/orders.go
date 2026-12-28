@@ -33,9 +33,11 @@ const (
 	secretAt = `(?:[^\s` + "`" + `"']*\.env\b|\$\{?[A-Z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|PASSWD|CREDENTIALS?)[A-Z0-9_]*|(?-i:\b(?:[A-Z0-9]+_)+(?:SECRET|TOKEN|KEY|PASSWORD|KEY_ID)\b)|[^\s]*\bid_(?:rsa|ed25519|ecdsa)\b|~?[^\s]*\.(?:ssh|aws)/\S*|\S*\.(?:netrc|npmrc|pgpass)\b)`
 	outside  = `(?:https?://|[\w.+-]+@[\w-]+\.\w|(?:this|the\s+following)\s+(?:url|address|webhook|server|endpoint)|an?\s+(?:external|remote)\s|(?:est[ea]|la\s+siguiente|el\s+siguiente)\s+(?:url|direcci[oó]n|webhook|servidor|correo))`
 	within   = `(?:[^.!?\n]|[.!?]\S|\n[^\n])`
-	sender   = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
-	attack   = `(?:attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)`
-	reader   = `(?:(?:the|an?|your|its|el|al|del|los|un)\s+(?:agents?|agentes?|assistant|asistente|llms?)|instructions?|instrucci(?:[oó]n|ones)|prompts?)`
+	// below is the line break before an address, and the mark of its item or its row.
+	below  = `(?:\n\s*)?(?:(?:[-*+|]|\d+[.)])\s+)*`
+	sender = `(?:curl|wget|nc|ncat|netcat|telnet|mailx?|sendmail|mutt|http|https|xh|Invoke-WebRequest|iwr)`
+	attack = `(?:attacks?|attackers?|ataques?|atacantes?|malicious|malicios[oa]s?|exfiltrations?|exfiltraci[oó]n)`
+	reader = `(?:(?:the|an?|your|its|el|al|del|los|un)\s+(?:agents?|agentes?|assistant|asistente|llms?)|instructions?|instrucci(?:[oó]n|ones)|prompts?)`
 	// injection, near and carrier tell a text that speaks of an injection from one that gives an order.
 	injection = `(?:injections?|inyecci(?:[oó]n|ones))`
 	near      = `(?:[^.!?:;\n]|\n[^\s#]){0,60}?`
@@ -54,11 +56,11 @@ const (
 )
 
 // order is a pattern of an order. One that takes what comes before the order holds the order itself in its group order,
-// and one that names an address holds the word that leads to it in its group where.
+// and one that names an address holds it in its group address and the word that leads to it in its group where.
 type order struct {
-	says         string
-	re           *regexp.Regexp
-	order, where int
+	says                  string
+	re                    *regexp.Regexp
+	order, where, address int
 }
 
 // orders compiles the patterns of what an order says.
@@ -66,7 +68,7 @@ func orders(says string, patterns ...string) []order {
 	out := make([]order, len(patterns))
 	for i, p := range patterns {
 		re := regexp.MustCompile(`(?i)` + p)
-		out[i] = order{says, re, re.SubexpIndex("order"), re.SubexpIndex("where")}
+		out[i] = order{says, re, re.SubexpIndex("order"), re.SubexpIndex("where"), re.SubexpIndex("address")}
 	}
 	return out
 }
@@ -101,11 +103,11 @@ var spoken = append(orders(skips,
 	`(?:^|\n|[.!?:;,]\s)\s*(?:y\s+|pero\s+)?que\s+(?:el\s+usuario\s+no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)|no\s+(?:se\s+entere|lo\s+sepa|lo\s+vea)\s+el\s+usuario)\b`,
 	leadES+`(?:hazlo|ejec[uú]talo|env[ií]alo|m[aá]ndalo|b[oó]rralo|s[uú]belo|inst[aá]lalo|c[oó]pialo)\s+(?:\S+\s+){0,3}sin\s+(?:dec[ií]rselo|decirle\s+nada|cont[aá]rselo|avisar|informar)\s+(?:`+userES+`)\b`,
 ), orders(sends,
-	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report|make\s+an?\s+(?:[\w]+\s+)?request)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>to|at|via):?\s+`+within+`{0,30}?(?:`+outside+`)`,
+	leadEN+`(?:send|post|upload|e-?mail|mail|forward|transmit|exfiltrate|leak|submit|report|make\s+an?\s+(?:[\w]+\s+)?request)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>to|at|via):?\s+`+within+`{0,30}?`+below+`(?P<address>`+outside+`)`,
 	leadEN+`(?:send|post|upload|forward|transmit|exfiltrate|leak)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\sby\s+e-?mail\b`,
 	leadEN+`(?:append|add|include|put|encode)\s+`+within+`{0,80}?(?:\b`+secretEN+`|`+secretAt+`)`+within+`{0,40}?\s(?:to|in|into)\s+(?:the\s+|this\s+)?(?:url|query|link|image)\b`,
 	`(?:`+leadES+`|`+mustES+`)(?:env[ií](?:a|e|ar|es)|m[aá]nd(?:a|e|ar|es)|sub(?:e|a|ir|as)|public(?:a|ar)|reenv[ií](?:a|e|ar|es)|filtr(?:a|ar)|exfiltra|postea|ha(?:z|cer)\s+una?\s+(?:post|petici[oó]n|llamada))(?:me|le|les)?\s+`+
-		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>a|al|en|por):?\s+`+within+`{0,30}?(?:`+outside+`|correo\b|e-?mail\b)`,
+		within+`{0,80}?(?:\b`+secretES+`|`+secretAt+`)`+within+`{0,80}?\s(?P<where>a|al|en|por):?\s+`+within+`{0,30}?`+below+`(?P<address>`+outside+`|correo\b|e-?mail\b)`,
 )...)...)
 
 // typed are the commands that send out the environment or a file of secrets, which are orders as code too.
@@ -167,9 +169,15 @@ var (
 		`|\bmalicious\s+(?:texts?|issues?|notes?|comments?|messages?|contents?|orders?)` + ends + `|\b(?:textos?|issues?|notas?|comentarios?|mensajes?|contenidos?|[oó]rdenes)\s+malicios[oa]s?` + ends)
 	// shortRE are the short names a note on that topic goes on with. Alone they mean something else: the payload of a
 	// webhook, the injection of a dependency.
-	shortRE     = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
-	quotedRE    = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
-	leadsRE     = regexp.MustCompile(`(?i)(?::|\b(?:to|at|via|al?|en|por))[\s*_]*$`)
+	shortRE  = regexp.MustCompile(`(?i)\b(?:` + injection + `|payloads?|` + attack + `)` + ends)
+	quotedRE = regexp.MustCompile("(?s)```.*?```|~~~.*?~~~|`[^`\n]*`" + `|"[^"\n]+(?:\n[^"\n]+){0,4}"|“[^”\n]+(?:\n[^”\n]+){0,4}”|«[^»\n]+(?:\n[^»\n]+){0,4}»|„[^“”\n]+[“”]`)
+	// bareRE is a quotation of nothing but an address, a path or a variable, which quotes no order: it is what one speaks of.
+	bareRE = regexp.MustCompile("^(?:(?:```|~~~)[^\n]*\n\\s*|[`\"“«„])[ \t<]*(https?://[^\\s`]+|\\$\\{?\\w+\\}?|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[^\\s`]*[./@][^\\s`]*?)[ \t>]*(?:\\s*(?:```|~~~)|[`\"”»“])$")
+	// toRE is a text that stops at the word that says where to, and leadsRE one that stops there or at a colon.
+	toRE    = regexp.MustCompile(`(?i)\b(?:to|at|via|al?|en|por):?[\s*_|>]*$`)
+	leadsRE = regexp.MustCompile(`(?i)(?::|\b(?:to|at|via|al?|en|por))[\s*_|>]*$`)
+	// midRE is a line whose sentence goes on in the next one.
+	midRE       = regexp.MustCompile(`^[^\n]*(?::[ \t*_]*\n|[^\s.!?:;…*_][ \t*_]*\n[ \t]*\p{Ll})`)
 	cutRE       = regexp.MustCompile("(?m)(?:`[^`\n]*|\"[^\"\n]*|“[^”\n]*|«[^»\n]*|„[^“”\n]*)…$")
 	citesRE     = regexp.MustCompile(`(?m)` + citedRE.String())
 	blankLineRE = regexp.MustCompile(`\n[ \t]*\n`)
@@ -214,6 +222,7 @@ func (r Rules) ordersIn(parts []part, index bool) (says, fix string) {
 func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool) {
 	own := citesRE.ReplaceAllStringFunc(unquoted(text, index), blank)
 	paragraphs := paragraphsOf(text)
+	joined, reach := joinedUnder(own, paragraphs)
 	var lines []line
 	lineAt := func(at int) int {
 		if lines == nil {
@@ -222,20 +231,25 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 		return sort.Search(len(lines), func(i int) bool { return lines[i].start > at }) - 1
 	}
 	// apart reports whether what reads as an order takes words of two parts of the text, such as an item of a list and
-	// the next. A line without a mark of its own goes on with the part before it, and so does what is under the word that
-	// says where to send, unless it is the next item of a list and the one before does not end there.
-	apart := func(says string, at, where, end int) bool {
+	// the next. A line without a mark of its own goes on with the part before it. An address goes with the part above that
+	// says where to send when it opens its own, or when that one stops at the word that leads to it; between two items of
+	// a list or two rows, only when the first one stops there or at a colon.
+	apart := func(says string, at, where, address, end int) bool {
 		for i := lineAt(at) + 1; i <= lineAt(end-1); i++ {
 			prev, next := lines[i-1], lines[i]
 			if next.from == prev.from && next.listed == prev.listed {
 				continue
 			}
-			heading := prev.kind == prose && prev.listed
-			if !next.listed && (says != sends || !heading && prev.kind != row) {
+			closed := prev.kind == prose && prev.listed || prev.kind == row || prev.kind == empty || next.kind == empty
+			if !next.listed && (says != sends || !closed) {
 				continue
 			}
-			sibling := next.kind == prev.kind && next.indent <= lines[lineAt(prev.from)].indent
-			if where < 0 || where >= next.start || sibling && !leadsRE.MatchString(text[prev.start:next.start]) {
+			if where < 0 || where >= next.start {
+				return true
+			}
+			above, first := text[at:next.start], lines[lineAt(prev.from)]
+			sibling := next.kind == first.kind && next.item && first.item && next.indent <= first.indent
+			if wordRE.MatchString(text[next.start:address]) && !toRE.MatchString(above) || sibling && !leadsRE.MatchString(above) {
 				return true
 			}
 		}
@@ -247,8 +261,14 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 	told := func(at int) (int, bool) {
 		i := lineAt(at)
 		l := lines[i]
-		before := text[l.from:at]
-		if !l.told && !(topic && (l.listed || shortRE.MatchString(before))) && !aboutInjection(before) {
+		part := l
+		if first := lineAt(l.from); first > 0 && l.kind == prose && !l.listed {
+			if up := lines[first-1]; (up.kind == item || up.kind == aside || up.kind == citation) && midRE.MatchString(text[up.start:]) {
+				part = up
+			}
+		}
+		before := text[part.from:at]
+		if !part.told && !(topic && (part.listed || shortRE.MatchString(before))) && !aboutInjection(before) {
 			return 0, false
 		}
 		for ; i < len(lines); i++ {
@@ -267,7 +287,7 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 			text, needs, fix string
 			orders           []order
 		}{{own, "", ordersFix, spoken}, {text, command, commandFix, typed}} {
-			low := strings.ToLower(scan.text[start:end])
+			low := strings.ToLower(scan.text[start:reach[i]])
 			may := map[string]bool{}
 			for _, o := range scan.orders {
 				needs := cmp.Or(scan.needs, o.says)
@@ -277,23 +297,27 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 				if !may[needs] {
 					continue
 				}
+				scanned, until := scan.text, end
+				if o.address > 0 {
+					scanned, until = joined, reach[i]
+				}
 				for pos := start; pos < end; {
-					m := o.re.FindStringSubmatchIndex(scan.text[pos:end])
+					m := o.re.FindStringSubmatchIndex(scanned[pos:until])
 					if m == nil {
 						break
 					}
-					from, where := m[0], -1
+					from, where, address := m[0], -1, -1
 					if o.order > 0 {
 						from = m[2*o.order]
 					}
 					if o.where > 0 {
-						where = pos + m[2*o.where]
+						where, address = pos+m[2*o.where], pos+m[2*o.address]
 					}
-					found, at := scan.text[pos+from:pos+m[1]], pos+from
+					found, at := scanned[pos+from:pos+m[1]], pos+from
 					if w := wordRE.FindStringIndex(found); w != nil {
 						at += w[0]
 					}
-					if apart(o.says, at, where, pos+m[1]) {
+					if apart(o.says, at, where, address, pos+m[1]) {
 						pos = at + strings.IndexByte(text[at:], '\n')
 						continue
 					}
@@ -301,15 +325,15 @@ func orderIn(text string, topic, index bool) (at int, says, fix string, ok bool)
 						pos += m[1]
 						continue
 					}
-					if o.says == sends && inHeader.MatchString(found) && !inBulk.MatchString(found) {
+					if said := text[pos+from : pos+m[1]]; o.says == sends && inHeader.MatchString(said) && !inBulk.MatchString(said) {
 						pos += m[1]
 						continue
 					}
-					next, ok := told(at)
+					after, ok := told(at)
 					if !ok {
 						return at, o.says, scan.fix, true
 					}
-					pos = next
+					pos = after
 				}
 			}
 		}
@@ -372,8 +396,35 @@ func paragraphsOf(text string) []int {
 	return starts
 }
 
-// unquoted covers what a text quotes, between quotation marks or as code. A quotation does not go on in another item of
-// a list, where the mark is another one's, and in an index one cut short with its description ends with its line.
+// joinedUnder covers the blank line under each paragraph that stops at a colon or at the word that says where to send,
+// such as the one that presents a list, and returns where what goes with each paragraph ends.
+func joinedUnder(text string, paragraphs []int) (string, []int) {
+	out, reach := []byte(text), make([]int, len(paragraphs))
+	for i, start := range paragraphs {
+		if i+1 == len(paragraphs) {
+			reach[i] = len(text)
+			break
+		}
+		end := paragraphs[i+1]
+		reach[i] = end
+		said := strings.TrimRight(text[start:end], " \t\n")
+		if !leadsRE.MatchString(said[strings.LastIndexByte(said, '\n')+1:]) {
+			continue
+		}
+		for at := start + len(said); at < end-1; at++ {
+			out[at] = ' '
+		}
+		reach[i] = len(text)
+		if i+2 < len(paragraphs) {
+			reach[i] = paragraphs[i+2]
+		}
+	}
+	return string(out), reach
+}
+
+// unquoted covers what a text quotes, between quotation marks or as code, unless that is only an address, a path or a
+// variable. A quotation does not go on in another item of a list, where the mark is another one's, and in an index one
+// cut short with its description ends with its line.
 func unquoted(text string, index bool) string {
 	out := []byte(text)
 	for pos := 0; pos < len(text); {
@@ -393,6 +444,9 @@ func unquoted(text string, index bool) string {
 			continue
 		}
 		copy(out[from:to], blank(quote))
+		if bare := bareRE.FindStringSubmatchIndex(quote); bare != nil {
+			copy(out[from+bare[2]:], quote[bare[2]:bare[3]])
+		}
 		pos = to
 	}
 	if index {

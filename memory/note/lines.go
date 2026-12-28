@@ -27,6 +27,8 @@ type line struct {
 	// listed is a line of a list, a table, a citation or a block of code, or a heading; told, one that what is above it
 	// presents as an example of an injection.
 	listed, told bool
+	// item is a line with the mark of an item or a row, in a citation too.
+	item bool
 }
 
 type lineKind int
@@ -122,7 +124,7 @@ func linesOf(text string) []line {
 			}
 			intro = tells
 		}
-		next.kind = kind
+		next.kind, next.item = kind, itemRE.MatchString(bare)
 		switch {
 		case kind == empty:
 		case !starts:
