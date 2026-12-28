@@ -21,10 +21,12 @@ var (
 // a citation, a block of code.
 type line struct {
 	start, from int
+	// indent counts the marks of a citation too.
+	indent int
+	kind   lineKind
 	// listed is a line of a list, a table, a citation or a block of code, or a heading; told, one that what is above it
 	// presents as an example of an injection.
 	listed, told bool
-	row          bool
 }
 
 type lineKind int
@@ -76,9 +78,9 @@ func linesOf(text string) []line {
 			end = start + i
 		}
 		raw := text[start:end]
-		next := line{start: start, from: start}
 		bare := raw[len(citedRE.FindString(raw)):]
 		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
+		next := line{start: start, from: start, indent: len(raw) - len(strings.TrimLeft(raw, " \t>"))}
 		inFence, opens := fence != "", false
 		if mark := fenceRE.FindString(raw); mark != "" {
 			switch mark = mark[len(mark)-3:]; {
@@ -113,7 +115,7 @@ func linesOf(text string) []line {
 		if last == prose && starts {
 			intro = aboutInjection(text[lines[len(lines)-1].from:start])
 		}
-		next.row = kind == row
+		next.kind = kind
 		switch {
 		case kind == empty:
 		case !starts:
