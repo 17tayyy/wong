@@ -305,7 +305,7 @@ func (p *pass) fix(pr Proposal) error {
 	if pr.Settles {
 		n.Verified, when = time.Time{}, time.Now()
 	}
-	return p.rewrite(pr, it, n, when)
+	return p.rewrite(pr, it, n, when, p.st.Notes[it.path].Keys)
 }
 
 // merge writes the note to keep with what both had, as old as the oldest of them, and archives the other.
@@ -319,7 +319,11 @@ func (p *pass) merge(pr Proposal) error {
 	n.Description, n.Body = pr.Description, pr.Body
 	n.Tags, n.Sources = union(n.Tags, o.Tags), union(n.Sources, o.Sources)
 	n.AppliesTo, n.Supersedes = union(n.AppliesTo, o.AppliesTo), union(n.Supersedes, o.Supersedes)
-	n.Keys = union(n.Keys, o.Keys)
+	// The keys that were the librarian's in either note still are, unless a person wrote them in the other.
+	mine, others := p.st.Notes[pr.Note].Keys, p.st.Notes[pr.Other].Keys
+	written := union(without(n.Keys, mine), without(o.Keys, others))
+	mine = without(union(mine, others), written)
+	n.Keys = union(written, mine)
 	n.Pending = cmp.Or(n.Pending, o.Pending)
 	if other.when.Before(when) {
 		when = other.when
@@ -329,7 +333,7 @@ func (p *pass) merge(pr Proposal) error {
 	} else if o.Verified.Before(n.Verified) {
 		n.Verified = o.Verified
 	}
-	if err := p.rewrite(pr, it, n, when); err != nil {
+	if err := p.rewrite(pr, it, n, when, mine); err != nil {
 		return err
 	}
 	return p.archive(pr, pr.Other)
@@ -345,7 +349,12 @@ func union(a, b []string) []string {
 	return out
 }
 
-func (p *pass) rewrite(pr Proposal, it item, n *note.Note, when time.Time) error {
+func without(a, b []string) []string {
+	return slices.DeleteFunc(slices.Clone(a), func(s string) bool { return slices.Contains(b, s) })
+}
+
+// rewrite puts n in the place of a note, dated when, with the keys that are the librarian's in it.
+func (p *pass) rewrite(pr Proposal, it item, n *note.Note, when time.Time, keys []string) error {
 	data, err := n.Marshal()
 	if err != nil {
 		return err
@@ -353,9 +362,12 @@ func (p *pass) rewrite(pr Proposal, it item, n *note.Note, when time.Time) error
 	if why := p.Rules.Refuse(data); why != "" {
 		return fmt.Errorf("%s stays as it is: %s", pr.Note, why)
 	}
-	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, Accepted: &pr}, data, when); err != nil {
+	seen := p.st.Notes[it.path]
+	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: seen.Keys, Accepted: &pr}, data, when); err != nil {
 		return err
 	}
+	seen.Keys = keys
+	p.st.Notes[it.path] = seen
 	return brain.Reindex(p.file(it.folder()))
 }
 

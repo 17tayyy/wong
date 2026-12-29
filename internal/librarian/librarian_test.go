@@ -323,6 +323,26 @@ func TestAMergeWaitsForTheUser(t *testing.T) {
 	}
 }
 
+func TestAMergedNoteKeepsTellingWhoseItsKeysAre(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "projects/acme/deploy.md", text("deploy", "How a release goes out to production", "keys: [ship]\n", "Tag it on Tuesdays."), lately)
+	put(t, dir, "projects/acme/release.md", text("release", "How a release goes out to production", "keys: [launch]\n", "Tell oncall first."), lately)
+	f := &fake{keys: map[string][]string{"deploy": {"tag day"}, "release": {"oncall", "ship"}},
+		merge: `{"same":true,"keep":1,"why":"w","description":"How a release goes out","body":"Tell oncall, then tag it on Tuesdays."}`}
+	l := &Librarian{Brain: dir, Ask: f.ask}
+	if _, err := l.Accept(goOver(t, l).Proposed[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := parsed(t, dir, "projects/acme/deploy.md"); !slices.Equal(n.Keys, []string{"ship", "launch", "tag day", "oncall"}) {
+		t.Errorf("the merged note has the keys %q", n.Keys)
+	}
+	f.keys["deploy"] = []string{"go live"}
+	goOver(t, l)
+	if n := parsed(t, dir, "projects/acme/deploy.md"); !slices.Equal(n.Keys, []string{"ship", "launch", "go live"}) {
+		t.Errorf("the next pass left the keys %q: a person's stay and the librarian's are its latest", n.Keys)
+	}
+}
+
 func TestAProposalOnANoteThatChangedIsGone(t *testing.T) {
 	dir, checks := outdated(t, "")
 	f := &fake{fix: `{"fixed":true,"why":"gone","description":"Invoices came from a script","body":"The script is gone."}`}

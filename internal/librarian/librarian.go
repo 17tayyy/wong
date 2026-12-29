@@ -367,7 +367,7 @@ func (p *pass) setKeys(it *item, given []string) error {
 		return err
 	}
 	before := p.st.Notes[it.path].Keys
-	theirs := slices.DeleteFunc(slices.Clone(n.Keys), func(k string) bool { return slices.Contains(before, k) })
+	theirs := without(n.Keys, before)
 	mine := pickKeys(given, theirs)
 	if len(mine) == 0 || slices.Equal(append(slices.Clone(theirs), mine...), n.Keys) {
 		return nil

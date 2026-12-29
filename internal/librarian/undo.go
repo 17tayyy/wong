@@ -132,11 +132,11 @@ func (l *Librarian) back(st *state, c change) error {
 	if err := l.put(c.Path, c.Before, c.Modified); err != nil {
 		return err
 	}
-	if c.Accepted != nil {
-		return brain.Reindex(l.file(folder))
-	}
 	seen := st.Notes[c.Path]
 	seen.Keys = c.KeysBefore
 	st.Notes[c.Path] = seen
+	if c.Accepted != nil {
+		return brain.Reindex(l.file(folder))
+	}
 	return nil
 }
