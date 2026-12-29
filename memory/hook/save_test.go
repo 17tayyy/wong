@@ -298,7 +298,7 @@ func TestTheRequestInCursor(t *testing.T) {
 			commitNow(t, repo)
 			env.Agent = Cursor
 			stop := func(status string, loops int) string {
-				return AskToSave(stopOf(t, `{%s,"generation_id":"g1","model":"composer","status":%q,"loop_count":%d,"input_tokens":1,"output_tokens":1,`+
+				return AskToSave(stopOf(t, `{%s,"generation_id":"g1","model":"composer","status":%q,"loop_count":%d,"input_tokens":1,"output_tokens":1,"cache_read_tokens":0,"cache_write_tokens":0,`+
 					`"hook_event_name":"stop","cursor_version":"2026.12.23-045d656","workspace_roots":[%q],"user_email":null,"transcript_path":null}`, id, status, loops, repo), env, ask)
 			}
 			if got := stop("aborted", 0); got != "{}" {

@@ -300,11 +300,12 @@ wong asks at the end of a turn, once a session, when all of this holds:
   are never asked. Cursor does not tell wong when its CLI runs without a person, so there it
   may ask.
 
-It works in Claude Code and Codex. Cursor gets the same request, but it has not been tried in
-Cursor itself yet. For this, the machine keeps when each session began and the paths of the
-files it edited, until 30 days after the session's last change, and a hash of what each note
-says, all in the brain's `.wong` folder, which never syncs. To turn it off on a machine, in
-`~/.config/wong/config.yaml` or the file in `WONG_CONFIG`:
+It works in Claude Code and Codex. In Cursor it has been tried with the part of its CLI
+that runs the hooks, but not yet in a whole session. For this, the machine keeps when each
+session began and the paths of the files it edited, until 30 days after the session's last
+change, and a hash of what each note says, all in the brain's `.wong` folder, which never
+syncs. To turn it off on a machine, in `~/.config/wong/config.yaml` or the file in
+`WONG_CONFIG`:
 
 ```yaml
 save:
