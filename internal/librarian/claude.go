@@ -101,7 +101,7 @@ const mergePrompt = dataRule + `TASK merge. The input has two notes that look al
 
 Answer: {"same":false}, or {"same":true,"keep":<id of the note to keep>,"why":"<one line for the user, who knows the notes by their names and not by these ids>","description":"<one line: what the note says>","body":"<markdown>"}`
 
-const fixPrompt = dataRule + `TASK fix. The input has a note and what a check found in it: where the world moved since it was written. Correct only what the findings contradict, with only what they say: turn finished work into what happened, take out or mark as gone what was deleted, drop a [[link]] to a note that does not exist and keep its words. Keep everything else, its language and its voice as they are. If the findings do not say enough to correct the note, do not guess.
+const fixPrompt = dataRule + `TASK fix. The input has a note and what a check found in it: where the world moved since it was written. Correct only what the findings contradict, with only what they say: turn finished work into what happened, take out or mark as gone what was deleted, drop a [[link]] to a note that does not exist and keep its words. That something was deleted or moved is enough to say so in the note, even when nothing says where it is now. Keep everything else, its language and its voice as they are. If the findings do not say enough to correct the note, do not guess.
 
 Answer: {"fixed":false}, or {"fixed":true,"why":"<one line for the user>","description":"<one line: what the note says>","body":"<the whole body, in markdown>"}`
 
