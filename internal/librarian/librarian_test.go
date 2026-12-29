@@ -21,16 +21,18 @@ import (
 )
 
 // fake answers as Claude would, and keeps what it was asked: the task and the names of the notes. It answers with prose
-// what is asked of the notes in mute.
+// what is asked of the notes in mute, leaves those in omit out of its answers, and runs during, when set, as it answers.
 type fake struct {
-	mute  []string
-	keys  map[string][]string
-	map_  string
-	merge string
-	fix   string
-	err   map[string]error
-	calls []string
-	data  []string
+	mute   []string
+	omit   []string
+	during func(task string)
+	keys   map[string][]string
+	map_   string
+	merge  string
+	fix    string
+	err    map[string]error
+	calls  []string
+	data   []string
 }
 
 func (f *fake) ask(_ context.Context, instructions, data string) (string, error) {
@@ -51,6 +53,9 @@ func (f *fake) ask(_ context.Context, instructions, data string) (string, error)
 	}
 	f.calls = append(f.calls, task+": "+strings.Join(names, " "))
 	f.data = append(f.data, data)
+	if f.during != nil {
+		f.during(task)
+	}
 	if err := f.err[task]; err != nil {
 		return "", err
 	}
@@ -61,8 +66,8 @@ func (f *fake) ask(_ context.Context, instructions, data string) (string, error)
 	case "keys":
 		out := map[string][]map[string]any{"notes": {}}
 		for _, n := range in.Notes {
-			if keys, ok := f.keys[n.Name]; ok {
-				out["notes"] = append(out["notes"], map[string]any{"id": n.ID, "keys": keys})
+			if !slices.Contains(f.omit, n.Name) {
+				out["notes"] = append(out["notes"], map[string]any{"id": n.ID, "keys": f.keys[n.Name]})
 			}
 		}
 		text, err := json.Marshal(out)
@@ -611,7 +616,13 @@ func TestWhatSyncsNamesNoNoteKeptOnTheMachine(t *testing.T) {
 }
 
 func TestOnlyTheNotesAskedForAloneAreGivenUp(t *testing.T) {
+	t.Run("refused", func(t *testing.T) { testGivenUp(t, func(f *fake, names []string) { f.mute = names }) })
+	t.Run("left out", func(t *testing.T) { testGivenUp(t, func(f *fake, names []string) { f.omit = names }) })
+}
+
+func testGivenUp(t *testing.T, refuse func(f *fake, names []string)) {
 	dir := t.TempDir()
+	var refused []string
 	f := &fake{keys: map[string][]string{}, merge: `{"same":false}`, map_: `{"topics":[]}`}
 	const notes, bad = 20, 7
 	for i := range notes {
@@ -619,12 +630,13 @@ func TestOnlyTheNotesAskedForAloneAreGivenUp(t *testing.T) {
 		put(t, dir, "projects/acme/"+name+".md", text(name, "About "+name, "", "Says "+name+"."), lately.Add(time.Duration(i)*time.Minute))
 		f.keys[name] = []string{"by " + name}
 		if i%3 == 0 {
-			f.mute = append(f.mute, name)
+			refused = append(refused, name)
 		}
 	}
-	if len(f.mute) != bad || bad <= splits {
-		t.Fatalf("%d notes Claude refuses do not use up %d splits", len(f.mute), splits)
+	if len(refused) != bad || bad <= splits {
+		t.Fatalf("%d notes Claude refuses do not use up %d splits", len(refused), splits)
 	}
+	refuse(f, refused)
 	l := &Librarian{Brain: dir, Ask: f.ask}
 	filled, passes := 0, 0
 	for left := notes; left > 0; passes++ {
@@ -639,7 +651,7 @@ func TestOnlyTheNotesAskedForAloneAreGivenUp(t *testing.T) {
 	}
 	for i := range notes {
 		name := fmt.Sprintf("n%02d", i)
-		if n := parsed(t, dir, "projects/acme/"+name+".md"); (len(n.Keys) == 0) != slices.Contains(f.mute, name) {
+		if n := parsed(t, dir, "projects/acme/"+name+".md"); (len(n.Keys) == 0) != slices.Contains(refused, name) {
 			t.Errorf("%s has the keys %q", name, n.Keys)
 		}
 	}
@@ -687,5 +699,64 @@ func TestKeysThatStayAreStillTheLibrarians(t *testing.T) {
 	}
 	if n := parsed(t, dir, rel); !slices.Equal(n.Keys, []string{"terminal"}) {
 		t.Errorf("the keys are %q: a machine that added none kept no word of whose those there were", n.Keys)
+	}
+}
+
+func TestWhatIsWrittenInAnIndexWhileClaudeDrawsItsMapStays(t *testing.T) {
+	dir := t.TempDir()
+	shelf(t, dir)
+	put(t, dir, "projects/acme/MEMORY.md", "Mine: read the runbook first.\n", lately)
+	f := &fake{map_: `{"topics":[{"name":"All","summary":"s","notes":[1,2,3,4,5]}]}`}
+	f.during = func(task string) {
+		if task == "map" {
+			index := read(t, dir, "projects/acme/MEMORY.md")
+			put(t, dir, "projects/acme/MEMORY.md", strings.Replace(index, "first.\n", "first.\nAnd ask before a release.\n", 1), time.Now())
+		}
+	}
+	l := &Librarian{Brain: dir, Ask: f.ask}
+	if res := goOver(t, l); len(res.Maps) != 1 {
+		t.Fatalf("the pass did %+v", res)
+	}
+	if index := read(t, dir, "projects/acme/MEMORY.md"); !strings.HasPrefix(index, "Mine: read the runbook first.\nAnd ask before a release.\n") || shelfindex.Map(index) == "" {
+		t.Errorf("the pass left the index\n%s", index)
+	}
+	if _, err := l.Undo(); err != nil {
+		t.Fatal(err)
+	}
+	if index := read(t, dir, "projects/acme/MEMORY.md"); !strings.HasPrefix(index, "Mine: read the runbook first.\nAnd ask before a release.\n") || shelfindex.Map(index) != "" {
+		t.Errorf("the undo left the index\n%s", index)
+	}
+}
+
+func TestANoteLeftOutOfAnAnswerIsAskedForAgain(t *testing.T) {
+	dir := t.TempDir()
+	shelf(t, dir)
+	f := &fake{omit: []string{"figma", "sentry"}, keys: map[string][]string{}, map_: `{"error":"no"}`}
+	for _, name := range []string{"stripe", "alembic", "sentry", "terraform", "figma"} {
+		f.keys[name] = []string{"by " + name}
+	}
+	res := goOver(t, &Librarian{Brain: dir, Ask: f.ask})
+	var left []string
+	for _, s := range res.Skipped {
+		left = append(left, s.What)
+	}
+	slices.Sort(left)
+	if len(res.Keys) != 3 || res.Looked != 5 || !slices.Equal(left, []string{"projects/acme/MEMORY.md", "projects/acme/figma.md", "projects/acme/sentry.md"}) {
+		t.Errorf("the pass did %+v with %q", res, f.calls)
+	}
+	f.calls, f.omit = nil, nil
+	if goOver(t, &Librarian{Brain: dir, Ask: f.ask}); len(f.calls) != 0 {
+		t.Errorf("the next pass asked again %q", f.calls)
+	}
+}
+
+func TestAnAnswerThatDecidesNothingIsOfNoUse(t *testing.T) {
+	dir, checks := outdated(t, "")
+	put(t, dir, "projects/acme/deploy.md", text("deploy", "How a release goes out to production", "", "Tag it."), lately)
+	put(t, dir, "projects/acme/release.md", text("release", "How a release goes out to production", "", "Tell oncall."), lately)
+	res := goOver(t, &Librarian{Brain: dir, Ask: (&fake{merge: `{"error":"no"}`, fix: `{}`}).ask, Check: checks})
+	if len(res.Proposed) != 0 || len(res.Skipped) != 2 || res.Skipped[0].What != "projects/acme/invoices.md" ||
+		!strings.Contains(res.Skipped[1].What, " and ") {
+		t.Errorf("the pass did %+v", res)
 	}
 }

@@ -47,8 +47,9 @@ const (
 	mapNotes    = 5
 	mapsPerPass = 5
 	mapBytes    = 1500
-	// splits is how many times a pass asks again by halves for the keys of notes that got no answer of use together. It
-	// is more than it takes to come to one note of a batch, so that every pass gets past one at least.
+	// splits is how many times a pass asks again for the keys of notes: by halves when they got no answer of use together,
+	// and for those an answer left out. It is more than it takes to come to one note of a batch, so that every pass gets
+	// past one at least.
 	splits      = 6
 	idleDays    = 120
 	archiveMost = 10
@@ -186,10 +187,9 @@ type pass struct {
 	changed bool
 	// compared are the pairs of notes the pass asked about.
 	compared map[string]bool
-	// split and drawn count the batches of keys asked again by halves and the maps asked for.
+	// split and drawn count the times keys were asked for again and the maps asked for.
 	split, drawn int
-	// waits are the notes left for the next pass, which got no answer of use along with others and no more halves to
-	// tell which of them is why.
+	// waits are the notes left for the next pass, with no answer of use to them and no more times to ask for each alone.
 	waits map[string]bool
 	// conflicts are the files changed both here and on the server, which the pass leaves alone until the user says
 	// which version stays: what it did to this one could be lost, and would tell the other machines of a note they lack.
@@ -396,8 +396,9 @@ func (p *pass) fillKeys(ctx context.Context, items []item) error {
 	return p.askKeys(ctx, items)
 }
 
-// askKeys fills the keys of some notes, asking for each half when the answer for all is of no use, so that one note does
-// not leave the others without theirs: only a note asked for alone is given up, and with no halves left the others wait.
+// askKeys fills the keys of some notes, asking for each half when the answer for all is of no use, and again for those an
+// answer leaves out, so that one note does not leave the others without theirs: only a note asked for alone is given up,
+// and with no more times to ask the others wait.
 func (p *pass) askKeys(ctx context.Context, items []item) error {
 	var in notesIn
 	for i, it := range items {
@@ -412,6 +413,15 @@ func (p *pass) askKeys(ctx context.Context, items []item) error {
 		} `json:"notes"`
 	}
 	err := p.ask(ctx, keysPrompt, in, &out)
+	given := map[int][]string{}
+	for _, answer := range out.Notes {
+		if i := answer.ID - 1; i >= 0 && i < len(items) {
+			given[i] = answer.Keys
+		}
+	}
+	if err == nil && len(given) == 0 {
+		err = fmt.Errorf("%w: it has none of the notes asked for", ErrAnswer)
+	}
 	if half := len(items) / 2; errors.Is(err, ErrAnswer) && half > 0 && p.split < splits {
 		p.split++
 		if err := p.askKeys(ctx, items[:half]); err != nil {
@@ -420,25 +430,37 @@ func (p *pass) askKeys(ctx context.Context, items []item) error {
 		return p.askKeys(ctx, items[half:])
 	}
 	if errors.Is(err, ErrAnswer) && len(items) > 1 {
-		for _, it := range items {
-			p.waits[it.path] = true
-		}
-		p.res.Left += len(items)
+		p.wait(items)
 		return nil
 	}
 	if err != nil {
 		return p.skip(items[0].path, err)
 	}
-	for _, answer := range out.Notes {
-		if answer.ID < 1 || answer.ID > len(items) {
+	var rest []item
+	for i := range items {
+		keys, ok := given[i]
+		if !ok {
+			rest = append(rest, items[i])
 			continue
 		}
-		it := &items[answer.ID-1]
-		if err := p.setKeys(it, answer.Keys); err != nil {
+		if err := p.setKeys(&items[i], keys); err != nil {
 			return err
 		}
 	}
+	if len(rest) > 0 && p.split < splits {
+		p.split++
+		return p.askKeys(ctx, rest)
+	}
+	p.wait(rest)
 	return nil
+}
+
+// wait leaves some notes for the next pass.
+func (p *pass) wait(items []item) {
+	for _, it := range items {
+		p.waits[it.path] = true
+	}
+	p.res.Left += len(items)
 }
 
 func (p *pass) setKeys(it *item, given []string) error {
@@ -560,10 +582,8 @@ func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
 			Notes   []int  `json:"notes"`
 		} `json:"topics"`
 	}
-	if err := p.ask(ctx, mapPrompt, in, &out); err != nil {
-		if err := p.skip(folder+"/MEMORY.md", err); err != nil {
-			return err
-		}
+	askErr := p.ask(ctx, mapPrompt, in, &out)
+	if askErr != nil {
 		out.Topics = nil
 	}
 	var topics []shelfindex.Topic
@@ -580,6 +600,19 @@ func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
 			topics = append(topics, shelfindex.Topic{Name: strings.Trim(oneLine(t.Name, 60), "*#` "), Summary: oneLine(t.Summary, 160), Notes: n})
 		}
 	}
+	if askErr == nil && len(topics) == 0 {
+		askErr = fmt.Errorf("%w: it puts no note in a subject", ErrAnswer)
+	}
+	if askErr != nil {
+		if err := p.skip(folder+"/MEMORY.md", askErr); err != nil {
+			return err
+		}
+	}
+	// Someone may have written in the index while Claude answered.
+	if index, err = os.ReadFile(p.file(folder + "/MEMORY.md")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	had = shelfindex.Map(string(index))
 	lines := shelfindex.MapOf(topics, mapBytes)
 	if lines != "" && lines != had && p.Rules.RefuseIndex([]byte(lines)) == "" && len(secrets.Scan([]byte(lines))) == 0 {
 		if err := p.setMap(folder, string(index), lines); err != nil {

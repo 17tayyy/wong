@@ -107,11 +107,14 @@ func (p *pass) proposeFix(ctx context.Context, it item, found []check.Finding, w
 		in.Findings = append(in.Findings, finding{f.Ref, f.Message})
 	}
 	var out struct {
-		Fixed                  bool
+		Fixed                  *bool
 		Why, Description, Body string
 	}
 	if err := p.ask(ctx, fixPrompt, in, &out); err != nil {
 		return p.skip(it.path, err)
+	}
+	if out.Fixed == nil {
+		return p.skip(it.path, fmt.Errorf("%w: it does not say whether it fixes the note", ErrAnswer))
 	}
 	out.Description, out.Body = oneLine(out.Description, 1000), asBody(out.Body)
 	out.Description = cmp.Or(out.Description, it.note.Description)
@@ -120,7 +123,7 @@ func (p *pass) proposeFix(ctx context.Context, it item, found []check.Finding, w
 		return err
 	}
 	said := out.Description == it.note.Description && strings.TrimSpace(out.Body) == strings.TrimSpace(it.note.Body)
-	if out.Fixed && !said && p.fits(g, it, it.note.Description+"\n"+it.note.Body, out.Description, out.Body) {
+	if *out.Fixed && !said && p.fits(g, it, it.note.Description+"\n"+it.note.Body, out.Description, out.Body) {
 		p.drop(it.path, Fix)
 		p.propose(Proposal{Kind: Fix, Note: it.path, Why: out.Why, Description: out.Description, Body: out.Body, Settles: whole}, it)
 	}
@@ -168,12 +171,15 @@ func (p *pass) proposeMerges(ctx context.Context, items []item) error {
 func (p *pass) proposeMerge(ctx context.Context, g *graph.Graph, a, b item) error {
 	p.say("comparing %s with %s", a.path, b.path)
 	var out struct {
-		Same                   bool
+		Same                   *bool
 		Keep                   int
 		Why, Description, Body string
 	}
 	if err := p.ask(ctx, mergePrompt, notesIn{[]noteIn{asInput(1, a.note, wholeBody), asInput(2, b.note, wholeBody)}}, &out); err != nil {
 		return p.skip(a.path+" and "+b.path, err)
+	}
+	if out.Same == nil {
+		return p.skip(a.path+" and "+b.path, fmt.Errorf("%w: it does not say whether they repeat each other", ErrAnswer))
 	}
 	keep, other := a, b
 	if out.Keep == 2 {
@@ -181,7 +187,7 @@ func (p *pass) proposeMerge(ctx context.Context, g *graph.Graph, a, b item) erro
 	}
 	out.Description, out.Body = oneLine(out.Description, 1000), asBody(out.Body)
 	before := strings.Join([]string{a.note.Description, a.note.Body, b.note.Description, b.note.Body}, "\n")
-	if out.Same && out.Description != "" && p.fits(g, keep, before, out.Description, out.Body) {
+	if *out.Same && out.Description != "" && p.fits(g, keep, before, out.Description, out.Body) {
 		p.propose(Proposal{Kind: Merge, Note: keep.path, Other: other.path, Why: out.Why, Description: out.Description, Body: out.Body}, keep, other)
 	}
 	return nil
