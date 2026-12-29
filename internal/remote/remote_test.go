@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/17tayyy/wong/memory"
+	"github.com/17tayyy/wong/memory/search"
 )
 
 type machine struct {
@@ -210,6 +213,60 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 		if err := Resolve(laptop.brain, note, true); err == nil {
 			t.Error("Resolve() of a note with no conflict succeeded")
 		}
+	}
+}
+
+func TestAVersionOfTheSameSizeAndDateReachesTheSearch(t *testing.T) {
+	_, _, desktop, laptop := setup(t)
+	const rel = "projects/acme/invoices.md"
+	keyed := func(m machine, key string) {
+		t.Helper()
+		path := filepath.Join(m.brain, rel)
+		write(t, path, "---\nname: invoices\ndescription: Where they come from\nkind: reference\nscope: project:acme\nkeys: ["+key+"]\n---\nText.\n")
+		when := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finds := func(key string) bool {
+		t.Helper()
+		ranked, err := memory.RankFolder(laptop.brain, "projects/acme", search.Query{Text: key})
+		if err != nil || len(ranked) != 1 {
+			t.Fatalf("RankFolder: %v, %v", ranked, err)
+		}
+		return ranked[0].Score > 0
+	}
+	keyed(desktop, "paid")
+	push(t, desktop)
+	pull(t, laptop)
+	if !finds("paid") {
+		t.Fatal("the search does not find the note by its key")
+	}
+
+	keyed(desktop, "bill")
+	push(t, desktop)
+	pull(t, laptop)
+	if !finds("bill") || finds("paid") {
+		t.Error("after a pull the search goes by the keys the note had")
+	}
+
+	keyed(desktop, "debt")
+	push(t, desktop)
+	keyed(laptop, "fact")
+	if err := os.RemoveAll(search.CacheDir(laptop.brain)); err != nil {
+		t.Fatal(err)
+	}
+	if !finds("fact") {
+		t.Fatal("the search does not find the note by the laptop's key")
+	}
+	if got := push(t, laptop).Conflicts; !slices.Equal(got, []string{rel}) {
+		t.Fatalf("conflicts = %v", got)
+	}
+	if err := Resolve(laptop.brain, rel, false); err != nil {
+		t.Fatal(err)
+	}
+	if !finds("debt") || finds("fact") {
+		t.Error("once the conflict ends with the server's version the search goes by the keys of the other")
 	}
 }
 
