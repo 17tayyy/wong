@@ -151,7 +151,7 @@ func (p *pass) proposeMerges(ctx context.Context, items []item) error {
 		for _, o := range g.Similar(self) {
 			other, ok := p.load(o.Path)
 			pair := min(it.path, o.Path) + "\n" + max(it.path, o.Path)
-			if !ok || p.compared[pair] || o.Shelf() != self.Shelf() || pairs == maxPairs || p.taken(it.path) || p.taken(o.Path) ||
+			if !ok || p.inConflict(o.Path) || p.compared[pair] || o.Shelf() != self.Shelf() || pairs == maxPairs || p.taken(it.path) || p.taken(o.Path) ||
 				len(it.note.Body)+len(o.Body) > wholeBody {
 				continue
 			}
@@ -207,7 +207,7 @@ func (p *pass) idle(folders []string, byFolder map[string][]item) {
 	var old []item
 	for _, folder := range folders {
 		for _, it := range byFolder[folder] {
-			if untouched(it) && unread(it.path) && !p.taken(it.path) {
+			if untouched(it) && unread(it.path) && !p.inConflict(it.path) && !p.taken(it.path) {
 				old = append(old, it)
 			}
 		}
@@ -331,7 +331,7 @@ func fixed(pr Proposal, it item) (*note.Note, time.Time) {
 func (p *pass) fix(pr Proposal) error {
 	it, _ := p.load(pr.Note)
 	n, when := fixed(pr, it)
-	return p.rewrite(pr, it, n, when, p.st.last(it.path).Keys)
+	return p.rewrite(pr, it, n, when, p.st.seen(it.path, it.data).Keys)
 }
 
 // merged is the note a merge leaves, with what both had, its date, that of the oldest of them, and the keys in it that
@@ -348,7 +348,7 @@ func merged(st *state, pr Proposal, it, other item) (*note.Note, time.Time, []st
 		n.AppliesTo = union(n.AppliesTo, o.AppliesTo)
 	}
 	// The keys that were the librarian's in either note still are, unless a person wrote them in the other.
-	mine, others := st.last(pr.Note).Keys, st.last(pr.Other).Keys
+	mine, others := st.seen(it.path, it.data).Keys, st.seen(other.path, other.data).Keys
 	written := union(without(n.Keys, mine), without(o.Keys, others))
 	mine = without(union(mine, others), written)
 	n.Keys = union(written, mine)
@@ -401,10 +401,10 @@ func (p *pass) rewrite(pr Proposal, it item, n *note.Note, when time.Time, keys 
 	if why := p.Rules.Refuse(data); why != "" {
 		return fmt.Errorf("%s stays as it is: %s", pr.Note, why)
 	}
-	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: p.st.last(it.path).Keys, Accepted: &pr}, data, when); err != nil {
+	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: p.st.seen(it.path, it.data).Keys, Accepted: &pr}, data, when); err != nil {
 		return err
 	}
-	p.st.take(it.path, func(l *looked) { l.Keys = keys })
+	p.st.take(it.path, it.data, func(l *looked) { l.Keys = keys })
 	return brain.Reindex(p.file(it.folder()))
 }
 

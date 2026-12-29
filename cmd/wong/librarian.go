@@ -39,7 +39,7 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			"visibility: local, with what looks like a secret or with orders to the agent are left out.\n" +
 			"With a server it pulls before the pass and pushes after it, so that the notes the\n" +
 			"librarian of another machine went over are not gone over again; the notes both\n" +
-			"changed before they could sync are listed for wong resolve.\n\n" +
+			"changed before they could sync are listed for wong resolve, and left alone until then.\n\n" +
 			"--undo puts back what the last pass changed, and what you accepted since, but the notes\n" +
 			"that changed after. Agents: accept or discard a proposal only when the user says so.",
 		Args: cobra.NoArgs,
@@ -80,13 +80,10 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			defer stop()
 			push := pullForLibrarian(ctx, *brain, cmd.ErrOrStderr())
 			res, err := lib.Pass(ctx)
-			did := res.Looked+len(res.Keys)+len(res.Maps)+len(res.Skipped) > 0
-			if err == nil || did {
+			if err == nil || res.Looked+len(res.Keys)+len(res.Maps)+len(res.Skipped) > 0 {
 				printPass(out, res)
 			}
-			if did {
-				push()
-			}
+			push()
 			return errors.Join(err, printConflicts(out, *brain))
 		},
 	}

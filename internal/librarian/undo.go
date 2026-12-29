@@ -137,7 +137,7 @@ func (l *Librarian) back(st *state, c change) error {
 	if err != nil {
 		return err
 	}
-	st.take(c.Path, func(n *looked) { n.Says, n.Keys = says(was), c.KeysBefore })
+	st.take(c.Path, c.Before, func(n *looked) { n.Says, n.Keys, n.File = says(was), c.KeysBefore, hash(string(c.Before)) })
 	if c.Accepted != nil {
 		return brain.Reindex(l.file(folder))
 	}

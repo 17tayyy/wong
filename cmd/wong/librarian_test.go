@@ -351,10 +351,8 @@ func TestTwoMachinesRunTheLibrarianOnTheSameNotes(t *testing.T) {
 	}
 }
 
-func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
-	desktop := noteEnv(t)
-	claude := librarianClaude(t, map[string][]string{"orca": {"killer whale"}})
-	srv, join := librarianServer(t)
+// takeAway returns what makes the server answer nothing while it is set.
+func takeAway(srv *httptest.Server) *atomic.Bool {
 	var away atomic.Bool
 	server := srv.Config.Handler
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -364,6 +362,14 @@ func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
 		}
 		server.ServeHTTP(w, r)
 	})
+	return &away
+}
+
+func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
+	desktop := noteEnv(t)
+	claude := librarianClaude(t, map[string][]string{"orca": {"killer whale"}})
+	srv, join := librarianServer(t)
+	away := takeAway(srv)
 	join("desktop")
 	mustRun(t, "push")
 	desktopHome, laptopHome := os.Getenv("HOME"), t.TempDir()
@@ -391,20 +397,76 @@ func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
 	if !strings.Contains(out, "1 file changed both here and on the server; compare with "+filepath.Join(laptopHome, ".wong/.wong/conflicts")+" and run wong resolve:\n   projects/acme/orca.md\n") {
 		t.Errorf("the pass does not list the conflict:\n%s", out)
 	}
-	mustRun(t, "resolve", "projects/acme/orca.md", "--keep", "server")
-	if out := mustRun(t, "librarian"); strings.Contains(out, "wong resolve") || len(claudeCalls(t, claude)) != calls {
-		t.Errorf("once it is resolved the pass ran claude %d times more and says\n%s", len(claudeCalls(t, claude))-calls, out)
-	}
-
 	orca := filepath.Join(laptopHome, ".wong/projects/acme/orca.md")
-	data, _ := os.ReadFile(orca)
-	os.WriteFile(orca, bytes.Replace(data, []byte("Use orca.exe."), []byte("Use orca-cli.exe."), 1), 0o644)
-	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["shell"]}`), 0o644)
+	filled, err := os.ReadFile(orca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(orca, append(slices.Clone(filled), "Unsure.\n"...), 0o644)
+	if mustRun(t, "librarian"); len(claudeCalls(t, claude)) != calls {
+		t.Error("the pass went over a note that waits for wong resolve")
+	}
+	os.WriteFile(orca, filled, 0o644)
+
+	keys := func(brain string) []string {
+		n, err := note.Load(filepath.Join(brain, "projects/acme/orca.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.Keys
+	}
+	// The first machine takes one more turn at the note, which the version the second one keeps knows nothing of.
+	on(desktopHome)
+	theirs := filepath.Join(desktop, "projects/acme/orca.md")
+	data, _ := os.ReadFile(theirs)
+	os.WriteFile(theirs, append(data, "Mine.\n"...), 0o644)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["whale"]}`), 0o644)
 	mustRun(t, "librarian")
+	calls = len(claudeCalls(t, claude))
+	on(laptopHome)
+	mustRun(t, "pull")
+	mustRun(t, "resolve", "projects/acme/orca.md", "--keep", "local")
+	if out := mustRun(t, "librarian"); strings.Contains(out, "wong resolve") || !strings.Contains(out, "no note is new or changed") {
+		t.Errorf("once it is resolved the pass says\n%s", out)
+	}
 	on(desktopHome)
 	mustRun(t, "librarian")
-	if n, err := note.Load(filepath.Join(desktop, "projects/acme/orca.md")); err != nil || !slices.Equal(n.Keys, []string{"shell"}) {
-		t.Errorf("the keys of either librarian passed for a person's: %+v, %v", n, err)
+	if got := keys(desktop); !slices.Equal(got, []string{"terminal"}) || len(claudeCalls(t, claude)) != calls {
+		t.Errorf("the version kept reached the first machine with the keys %q, and claude ran %d times more", got, len(claudeCalls(t, claude))-calls)
+	}
+	data, _ = os.ReadFile(theirs)
+	os.WriteFile(theirs, append(data, "Changed.\n"...), 0o644)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["shell"]}`), 0o644)
+	mustRun(t, "librarian")
+	if got := keys(desktop); !slices.Equal(got, []string{"shell"}) {
+		t.Errorf("the keys are %q: those of the version kept are its librarian's, not a person's", got)
+	}
+}
+
+func TestAPassWithNothingNewSendsWhatWaited(t *testing.T) {
+	desktop := noteEnv(t)
+	librarianClaude(t, map[string][]string{"orca": {"killer whale"}})
+	srv, join := librarianServer(t)
+	join("desktop")
+	mustRun(t, "push")
+	away := takeAway(srv)
+	away.Store(true)
+	mustRun(t, "librarian")
+	away.Store(false)
+	if out := mustRun(t, "librarian"); !strings.Contains(out, "no note is new or changed") {
+		t.Fatalf("the pass says\n%s", out)
+	}
+	client, err := remoteClient(5 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	if _, err := remote.Pull(t.Context(), client, other); err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := os.ReadFile(filepath.Join(desktop, "projects/acme/orca.md"))
+	if theirs, _ := os.ReadFile(filepath.Join(other, "projects/acme/orca.md")); !bytes.Contains(mine, []byte("killer whale")) || !bytes.Equal(theirs, mine) {
+		t.Errorf("another machine has\n%s\nand not\n%s", theirs, mine)
 	}
 }
 

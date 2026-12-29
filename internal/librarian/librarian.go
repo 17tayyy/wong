@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	_ "github.com/17tayyy/wong/internal/identity"
+	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
@@ -190,6 +191,14 @@ type pass struct {
 	// waits are the notes left for the next pass, which got no answer of use along with others and no more halves to
 	// tell which of them is why.
 	waits map[string]bool
+	// conflicts are the files changed both here and on the server, which the pass leaves alone until the user says
+	// which version stays: what it did to this one could be lost, and would tell the other machines of a note they lack.
+	conflicts map[string]string
+}
+
+func (p *pass) inConflict(rel string) bool {
+	_, ok := p.conflicts[rel]
+	return ok
 }
 
 // skip leaves what Claude gave no answer of use for, and returns any other error.
@@ -213,11 +222,15 @@ func (l *Librarian) Pass(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	synced, err := remote.LoadState(l.Brain)
+	if err != nil {
+		return Result{}, err
+	}
 	st.Tried = time.Now().UTC()
 	if err := st.save(l.Brain); err != nil {
 		return Result{}, err
 	}
-	p := &pass{Librarian: l, st: st, compared: map[string]bool{}, waits: map[string]bool{}}
+	p := &pass{Librarian: l, st: st, compared: map[string]bool{}, waits: map[string]bool{}, conflicts: synced.Conflicts}
 	err = p.run(ctx)
 	st.Proposals = slices.DeleteFunc(st.Proposals, func(pr Proposal) bool { return !l.holds(pr) })
 	p.res.Waiting = len(st.Proposals)
@@ -242,7 +255,11 @@ func (p *pass) run(ctx context.Context) error {
 	var due []item
 	for _, folder := range folders {
 		for _, it := range byFolder[folder] {
-			if says := says(it.note); !p.st.read(it.path, says) || !p.st.answered(it.path, says, sumOf(findings[it.path])) {
+			if p.inConflict(it.path) {
+				continue
+			}
+			p.st.settle(it)
+			if !p.st.read(it) || !p.st.answered(it.path, says(it.note), sumOf(findings[it.path])) {
 				due = append(due, it)
 			}
 		}
@@ -278,7 +295,7 @@ func (p *pass) run(ctx context.Context) error {
 
 // look goes over some notes, and keeps that it did once it is through with them, but for those that wait.
 func (p *pass) look(ctx context.Context, batch []item, findings map[string][]check.Finding, whole map[string]bool) error {
-	unread := slices.DeleteFunc(slices.Clone(batch), func(it item) bool { return p.st.read(it.path, says(it.note)) })
+	unread := slices.DeleteFunc(slices.Clone(batch), func(it item) bool { return p.st.read(it) })
 	if err := p.fillKeys(ctx, unread); err != nil {
 		return err
 	}
@@ -295,11 +312,16 @@ func (p *pass) look(ctx context.Context, batch []item, findings map[string][]che
 		return err
 	}
 	for _, it := range batch {
-		p.st.take(it.path, func(n *looked) {
+		now, ok := p.load(it.path)
+		if !ok {
+			now = it
+		}
+		p.st.take(it.path, now.data, func(n *looked) {
 			n.Says, n.Findings = says(it.note), sumOf(findings[it.path])
-			if now, ok := p.load(it.path); ok {
-				n.Keys = slices.DeleteFunc(n.Keys, func(k string) bool { return !slices.Contains(now.note.Keys, k) })
+			if says(now.note) == n.Says {
+				n.File = hash(string(now.data))
 			}
+			n.Keys = slices.DeleteFunc(n.Keys, func(k string) bool { return !slices.Contains(now.note.Keys, k) })
 		})
 		p.res.Looked++
 	}
@@ -380,7 +402,7 @@ func (p *pass) askKeys(ctx context.Context, items []item) error {
 	var in notesIn
 	for i, it := range items {
 		n := asInput(i+1, it.note, keysBody)
-		n.Keys = without(it.note.Keys, p.st.last(it.path).Keys)
+		n.Keys = without(it.note.Keys, p.st.seen(it.path, it.data).Keys)
 		in.Notes = append(in.Notes, n)
 	}
 	var out struct {
@@ -424,7 +446,7 @@ func (p *pass) setKeys(it *item, given []string) error {
 	if err != nil {
 		return err
 	}
-	before := p.st.last(it.path).Keys
+	before := p.st.seen(it.path, it.data).Keys
 	theirs := without(n.Keys, before)
 	mine := pickKeys(given, theirs)
 	if len(mine) == 0 || slices.Equal(append(slices.Clone(theirs), mine...), n.Keys) {
@@ -445,7 +467,7 @@ func (p *pass) setKeys(it *item, given []string) error {
 	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: before}, data, it.when); err != nil {
 		return err
 	}
-	p.st.take(it.path, func(l *looked) { l.Keys = mine })
+	p.st.take(it.path, it.data, func(l *looked) { l.Keys = mine })
 	p.res.Keys = append(p.res.Keys, it.path)
 	it.data, it.note = data, again
 	return nil
@@ -499,6 +521,9 @@ func (p *pass) record(c change) error {
 
 // drawMap draws the map of a shelf whose notes changed since its last one, from what each says it is about.
 func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
+	if p.inConflict(folder + "/MEMORY.md") {
+		return nil
+	}
 	index, err := os.ReadFile(p.file(folder + "/MEMORY.md"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
