@@ -66,12 +66,16 @@ func tracked(brain, file string) bool {
 	return err == nil
 }
 
-// answer puts what a hook tells the agent in that agent's format for the event: SessionStart, PreToolUse or PostToolUse.
+// answer puts what a hook tells the agent in that agent's format for the event: SessionStart, PreToolUse, PostToolUse or Stop.
 func answer(agent Agent, event, text string) string {
 	switch {
 	case agent == Cursor:
 		if text == "" {
 			return "{}"
+		}
+		if event == "Stop" {
+			out, _ := json.Marshal(map[string]string{"followup_message": text})
+			return string(out)
 		}
 		out, _ := json.Marshal(map[string]string{"additional_context": clip(text, maxContext)})
 		return string(out)
@@ -79,7 +83,7 @@ func answer(agent Agent, event, text string) string {
 		return ""
 	case event == "SessionStart", agent == OpenCode:
 		return text
-	case event == "PostToolUse" && agent != Codex:
+	case event == "PostToolUse" && agent != Codex, event == "Stop" && agent == Codex:
 		out, _ := json.Marshal(map[string]string{"decision": "block", "reason": text})
 		return string(out)
 	}

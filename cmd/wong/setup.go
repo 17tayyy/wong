@@ -408,7 +408,7 @@ func installCodex(u *ui.UI, home, brain string) {
 			return
 		}
 	}
-	details := []string{"Codex runs no hook until you trust it: open Codex, run /hooks and trust wong's four hooks."}
+	details := []string{"Codex runs no hook until you trust it: open Codex, run /hooks and trust wong's hooks."}
 	if root := writableRoot(codexHome(home), brain); root != "" {
 		details = append(details, root)
 	}
@@ -455,6 +455,7 @@ var cursorHooks = []struct {
 	{"beforeSubmitPrompt", "", "user-prompt-submit", 5},
 	{"preToolUse", "^(Read|Write|Delete|Shell)$", "pre-tool-use", 5},
 	{"postToolUse", "^Write$", "post-tool-use", 5},
+	{"stop", "", "stop", 5},
 }
 
 // installCursor adds wong's hooks and the maintain-brain skill to Cursor, when Cursor is on this machine.

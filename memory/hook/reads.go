@@ -346,6 +346,11 @@ func readState(brain, kind, session string) []string {
 // keep adds lines to what the hooks keep of a session under kind, out of the brain's history, and drops what it kept of
 // sessions untouched for two days.
 func keep(brain, kind, session string, lines []string) {
+	keepFor(brain, kind, session, lines, 48*time.Hour)
+}
+
+// keepFor is keep for the sessions untouched for less than age.
+func keepFor(brain, kind, session string, lines []string, age time.Duration) {
 	if len(lines) == 0 || !sessionRE.MatchString(session) {
 		return
 	}
@@ -355,7 +360,7 @@ func keep(brain, kind, session string, lines []string) {
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
-			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 48*time.Hour {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > age {
 				os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}

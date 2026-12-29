@@ -56,6 +56,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "wong hook stop",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }
