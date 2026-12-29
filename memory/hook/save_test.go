@@ -112,7 +112,8 @@ func TestASessionThatSavedANoteIsNotAsked(t *testing.T) {
 		"in its project":      func(t *testing.T, env Env, _ Input) { noteAt(t, env, "projects/acme/new.md", later) },
 		"in me":               func(t *testing.T, env Env, _ Input) { noteAt(t, env, "me/new.md", later) },
 		"an old one, updated": func(t *testing.T, env Env, _ Input) { noteAt(t, env, "projects/acme/a.md", later) },
-		"elsewhere, with a tool": func(_ *testing.T, env Env, in Input) {
+		"elsewhere, with a tool": func(t *testing.T, env Env, in Input) {
+			noteAt(t, env, "projects/shop/n.md", later)
 			edit(env, in, "Write", filepath.Join(env.Brain, "projects/shop/n.md"))
 		},
 	} {
@@ -135,6 +136,53 @@ func TestWhatIsNoNoteOfTheSessionDoesNotCountAsOne(t *testing.T) {
 	noteAt(t, env, "projects/acme/MEMORY.md", time.Now().Add(time.Minute))
 	if got := AskToSave(in, env, ask); got == "" {
 		t.Error("not asked")
+	}
+}
+
+func TestTheUpkeepOfANoteIsNotSavingOne(t *testing.T) {
+	const upkeep = "---\nname: a\ndescription: d\nkind: project\ntags: [billing]\nsources:\n  - file:acme-api/x.go\nverified: 2026-12-29\n---\nSee [[gone]].\n"
+	later := time.Now().Add(time.Minute)
+	put := func(t *testing.T, env Env, text string) string {
+		path := filepath.Join(env.Brain, "projects", "acme", "a.md")
+		write(t, path, text)
+		if err := os.Chtimes(path, later, later); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for name, how := range map[string]func(Env, Input, string){
+		"by a command": func(Env, Input, string) {},
+		"with a tool":  func(env Env, in Input, path string) { edit(env, in, "Edit", path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, repo, in := begun(t)
+			commitNow(t, repo)
+			how(env, in, put(t, env, upkeep))
+			if got := AskToSave(in, env, ask); got == "" {
+				t.Error("not asked after the sources, tags and date of a note changed")
+			}
+
+			env, repo, in = begun(t)
+			commitNow(t, repo)
+			how(env, in, put(t, env, upkeep+"It broke when the queue was full.\n"))
+			SessionBegan(Input{SessionID: "another", Cwd: repo}, env)
+			if got := AskToSave(in, env, ask); got != "" {
+				t.Errorf("asked after the note says something new, with another session begun since: %s", got)
+			}
+		})
+	}
+}
+
+func TestANoteACommandSavesForTheSession(t *testing.T) {
+	env, repo, in := begun(t)
+	commitNow(t, repo)
+	SessionSaved(env.Brain, "unknown")
+	SessionSaved(env.Brain, in.SessionID)
+	if got := AskToSave(in, env, ask); got != "" {
+		t.Errorf("asked: %s", got)
+	}
+	if left := readState(env.Brain, workDir, "unknown"); left != nil {
+		t.Errorf("kept for a session no hook saw start: %v", left)
 	}
 }
 
@@ -210,29 +258,58 @@ func TestSessionsThatAreNeverAsked(t *testing.T) {
 	}
 }
 
-func TestTheRequestInCodexAndCursor(t *testing.T) {
-	env, repo, in := begun(t)
-	commitNow(t, repo)
+// stopOf reads what an agent sends to Stop, as its real program writes it.
+func stopOf(t *testing.T, format string, args ...any) Input {
+	t.Helper()
+	in, err := ReadInput(fmt.Appendf(nil, format, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
 
+func TestTheRequestInCodex(t *testing.T) {
+	env, repo, _ := begun(t)
+	commitNow(t, repo)
 	env.Agent = Codex
 	for source, asks := range map[string]bool{`"exec"`: false, `"mcp"`: false, `{"subagent":"review"}`: false, "": false, `"cli"`: true} {
 		dir := t.TempDir()
-		in.SessionID, in.TranscriptPath = "codex-"+filepath.Base(dir), filepath.Join(dir, "rollout.jsonl")
-		SessionBegan(in, env)
+		transcript := filepath.Join(dir, "rollout.jsonl")
 		if source != "" {
-			write(t, in.TranscriptPath, `{"type":"session_meta","payload":{"id":"x","source":`+source+"}}\n{}\n")
+			write(t, transcript, `{"timestamp":"2026-12-29T01:37:20.469Z","ordinal":0,"type":"session_meta","payload":{"id":"x","originator":"o","source":`+source+"}}\n{}\n")
 		}
+		in := stopOf(t, `{"session_id":"codex-%s","turn_id":"01a2bf71-de53-7d02-8d92-fb00aaa89aaa","transcript_path":%q,"cwd":%q,"hook_event_name":"Stop",`+
+			`"model":"gpt-6.1-sol","permission_mode":"default","stop_hook_active":false,"last_assistant_message":"Committed."}`, filepath.Base(dir), transcript, repo)
+		SessionBegan(in, env)
 		got := AskToSave(in, env, ask)
 		if (got != "") != asks || (asks && !strings.HasPrefix(got, `{"decision":"block","reason":"`)) {
 			t.Errorf("a Codex session from %s: %q", source, got)
 		}
 	}
+}
 
-	env.Agent, in = Cursor, Input{SessionID: "s1", Cwd: repo, Status: "completed"}
-	if got := AskToSave(in, env, ask); !strings.HasPrefix(got, `{"followup_message":"`) || !strings.Contains(got, "the maintain-brain skill") {
-		t.Errorf("Cursor: %q", got)
-	}
-	if got := AskToSave(in, env, ask); got != "{}" {
-		t.Errorf("Cursor, the next turn: %q", got)
+func TestTheRequestInCursor(t *testing.T) {
+	for name, id := range map[string]string{
+		"with both ids":            `"conversation_id":"s1","session_id":"s1"`,
+		"with the conversation id": `"conversation_id":"s1"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, repo, _ := begun(t)
+			commitNow(t, repo)
+			env.Agent = Cursor
+			stop := func(status string, loops int) string {
+				return AskToSave(stopOf(t, `{%s,"generation_id":"g1","model":"composer","status":%q,"loop_count":%d,"input_tokens":1,"output_tokens":1,`+
+					`"hook_event_name":"stop","cursor_version":"2026.12.23-045d656","workspace_roots":[%q],"user_email":null,"transcript_path":null}`, id, status, loops, repo), env, ask)
+			}
+			if got := stop("aborted", 0); got != "{}" {
+				t.Errorf("an aborted turn: %q", got)
+			}
+			if got := stop("completed", 0); !strings.HasPrefix(got, `{"followup_message":"`) || !strings.Contains(got, "the maintain-brain skill") {
+				t.Errorf("not asked: %q", got)
+			}
+			if got := stop("completed", 1) + stop("completed", 0); got != "{}{}" {
+				t.Errorf("asked again: %q", got)
+			}
+		})
 	}
 }

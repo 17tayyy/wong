@@ -238,3 +238,19 @@ func TestNoteArchive(t *testing.T) {
 		t.Errorf("unarchive: %v\n%s", err, out)
 	}
 }
+
+func TestARefusedVerifyKeepsTheDateOfTheFile(t *testing.T) {
+	path := filepath.Join(noteEnv(t), "projects", "acme", "broken.md")
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if out, err := runWithInput(t, "", "note", "verify", "broken"); err == nil {
+		t.Fatalf("a note with a broken link was verified:\n%s", out)
+	}
+	after, _ := os.ReadFile(path)
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) || string(after) != string(before) {
+		t.Errorf("the note was not left as it was: %v, %v\n%s", info.ModTime(), err, after)
+	}
+}

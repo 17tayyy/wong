@@ -18,6 +18,7 @@ import (
 	"github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/graph"
+	"github.com/17tayyy/wong/memory/hook"
 	"github.com/17tayyy/wong/memory/link"
 	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/repos"
@@ -261,6 +262,9 @@ func newNoteWriteCmd(brainDir *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			for _, session := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
+				hook.SessionSaved(*brainDir, os.Getenv(session))
+			}
 			fmt.Fprintln(cmd.OutOrStdout(), "wrote", rel)
 			printRelated(cmd.OutOrStdout(), g, filepath.ToSlash(rel), n)
 			rep, err := checkNote(cmd, *brainDir, rel)
@@ -305,6 +309,10 @@ func newNoteVerifyCmd(brainDir *string) *cobra.Command {
 				return err
 			}
 			path := filepath.Join(*brainDir, rel)
+			info, err := os.Stat(path)
+			if err != nil {
+				return err
+			}
 			original, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -335,10 +343,11 @@ func newNoteVerifyCmd(brainDir *string) *cobra.Command {
 				err = fmt.Errorf("%s still has %d findings; it was left as it was", rel, len(rep.Findings))
 			}
 			if err != nil {
-				if restore := os.WriteFile(path, original, 0o644); restore != nil {
-					return errors.Join(err, restore)
+				restore := os.WriteFile(path, original, 0o644)
+				if restore == nil {
+					restore = os.Chtimes(path, info.ModTime(), info.ModTime())
 				}
-				return err
+				return errors.Join(err, restore)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "verified %s on %s\n", rel, n.Verified.Format(time.DateOnly))
 			return nil

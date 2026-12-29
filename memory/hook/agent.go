@@ -120,13 +120,14 @@ func skill(agent Agent) string {
 	return product.MaintainSkill
 }
 
-// ReadInput reads a hook's JSON input, taking the workspace for the working directory when the agent sends none
-// and OpenCode's tools and arguments for Claude Code's.
+// ReadInput reads a hook's JSON input, taking the conversation for the session and the workspace for the working directory
+// when the agent sends none, and OpenCode's tools and arguments for Claude Code's.
 func ReadInput(raw []byte) (Input, error) {
 	var in Input
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return in, fmt.Errorf("reading the hook input: %w", err)
 	}
+	in.SessionID = cmp.Or(in.SessionID, in.ConversationID)
 	if in.Cwd == "" && len(in.WorkspaceRoots) > 0 {
 		in.Cwd = in.WorkspaceRoots[0]
 	}

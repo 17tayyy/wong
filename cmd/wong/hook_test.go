@@ -112,6 +112,28 @@ func TestStopAsksForNotesUnlessTurnedOff(t *testing.T) {
 		t.Errorf("after wong note write: %q", out)
 	}
 
+	verify := func(want bool, args ...string) {
+		t.Helper()
+		if out, err := runWithInput(t, "", append([]string{"note", "verify"}, args...)...); (err == nil) != want {
+			t.Fatalf("wong note verify %v: %v\n%s", args, err, out)
+		}
+	}
+	input = workedSession(t, "upkeep")
+	verify(true, "orca", "--source", "https://example.com/orca")
+	verify(false, "broken")
+	if out := stop(input); !strings.Contains(out, "saved no note") {
+		t.Errorf("after wong note verify: %q", out)
+	}
+
+	input = workedSession(t, "elsewhere")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "elsewhere")
+	if out, err := runWithInput(t, "Body.", "note", "write", "--to", "shop", "--name", "carts", "--description", "How the shop keeps carts", "--kind", "project"); err != nil {
+		t.Fatalf("wong note write: %v\n%s", err, out)
+	}
+	if out := stop(input); out != "" {
+		t.Errorf("after wong note write in another project: %q", out)
+	}
+
 	input = workedSession(t, "headless")
 	t.Setenv("CLAUDE_CODE_SESSION_ATTENDED", "0")
 	if out := stop(input); out != "" {

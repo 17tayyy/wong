@@ -33,7 +33,9 @@ const (
 
 // Input is the part of a hook's JSON input that the brain's tool reads.
 type Input struct {
-	SessionID      string   `json:"session_id"`
+	SessionID string `json:"session_id"`
+	// ConversationID is the session in the hooks of Cursor that send no session_id.
+	ConversationID string   `json:"conversation_id"`
 	Cwd            string   `json:"cwd"`
 	WorkspaceRoots []string `json:"workspace_roots"`
 	CursorVersion  string   `json:"cursor_version"`

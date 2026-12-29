@@ -175,7 +175,8 @@ links to it still work. The session start says how many a project keeps.
 ## When wong asks what the session learned
 
 Once a session, when it did work and saved no note, wong asks you at the end of a turn to
-save what is worth keeping. Look back over the session for what the next agent could not
+save what is worth keeping. Verifying a note, or putting its sources or tags in order, is
+upkeep and not saving: wong still asks. Look back over the session for what the next agent could not
 get from the code or its history:
 
 - a **pitfall**: what you tried and failed, or what turned out fragile;

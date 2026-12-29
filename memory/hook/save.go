@@ -2,6 +2,8 @@ package hook
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	brainfs "github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/product"
 	"github.com/17tayyy/wong/memory/repos"
 )
@@ -33,11 +37,21 @@ const (
 	aloneMark   = "alone"
 	maxReflog   = 200
 	maxMetaLine = 1 << 20
+	// saidState is the file in the brain's state folder that keeps what each note said as the last session began.
+	saidState = "said.json"
 )
+
+// said is a hash of what a note says and when it came to say it, which is not when its file last changed: wong note
+// verify, or a change of its sources or tags, says nothing new.
+type said struct {
+	Hash string    `json:"hash"`
+	At   time.Time `json:"at"`
+}
 
 // SessionBegan keeps when a session began, for AskToSave to tell what came after; one that resumes keeps its first start.
 // Call it once SessionStart has pulled the brain, so that the notes the pull brings are not taken for the session's.
 func SessionBegan(in Input, env Env) {
+	keepSaid(env.Brain)
 	if _, ok := began(readState(env.Brain, workDir, in.SessionID)); ok {
 		return
 	}
@@ -48,7 +62,14 @@ func SessionBegan(in Input, env Env) {
 	keepFor(env.Brain, workDir, in.SessionID, lines, workKept)
 }
 
-// SessionEdited keeps the files of the linked repositories a tool of the session edited, and that it wrote a note.
+// SessionSaved keeps that a session wrote a note, on any shelf, for a command that knows which session runs it.
+func SessionSaved(brain, session string) {
+	if _, ok := began(readState(brain, workDir, session)); ok {
+		keepFor(brain, workDir, session, []string{savedMark}, workKept)
+	}
+}
+
+// SessionEdited keeps the files of the linked repositories a tool of the session edited, and that it saved something in a note.
 func SessionEdited(in Input, env Env) {
 	files, _ := touched(in, env, false)
 	had := readState(env.Brain, workDir, in.SessionID)
@@ -60,7 +81,7 @@ func SessionEdited(in Input, env Env) {
 		f = absolute(f, in.Cwd, env.Home)
 		line := ""
 		if rel, err := filepath.Rel(filepath.Clean(env.Brain), f); err == nil && filepath.IsLocal(rel) {
-			if isNote(filepath.ToSlash(rel)) {
+			if rel = filepath.ToSlash(rel); isNote(rel) && saysNew(env.Brain, rel, readSaid(env.Brain), time.Now()) {
 				line = savedMark
 			}
 		} else if project, _ := env.Repos.Containing(repos.InMain(f)); project != "" {
@@ -131,21 +152,84 @@ func began(lines []string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// wroteNote says whether a note of the project or of me/ was written after start, by a tool or by a command. A pull
-// gives a note the time it was written at, so the ones it brings from before do not count.
+// wroteNote says whether a note of the project or of me/ says something new since start, written by a tool or by a
+// command. A pull gives a note the time it was written at, so the ones it brings from before do not count.
 func wroteNote(brain, project string, start time.Time) bool {
+	before := readSaid(brain)
 	for _, shelf := range []string{"me", "projects/" + project} {
 		entries, _ := os.ReadDir(filepath.Join(brain, filepath.FromSlash(shelf)))
 		for _, e := range entries {
-			if !isNote(shelf + "/" + e.Name()) {
+			rel := shelf + "/" + e.Name()
+			if !isNote(rel) {
 				continue
 			}
-			if info, err := e.Info(); err == nil && info.ModTime().After(start) {
+			if info, err := e.Info(); err == nil && info.ModTime().After(start) && saysNew(brain, rel, before, start) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// saysNew says whether the note at rel says something else than in before, or came to say it after start.
+func saysNew(brain, rel string, before map[string]said, start time.Time) bool {
+	data, err := os.ReadFile(filepath.Join(brain, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	was, ok := before[rel]
+	return !ok || was.Hash != saidHash(data) || was.At.After(start)
+}
+
+func saidHash(data []byte) string {
+	if n, err := note.Parse(data); err == nil {
+		data = []byte(n.Description + "\n" + strings.TrimSpace(n.Body))
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}
+
+func readSaid(brain string) map[string]said {
+	out := map[string]said{}
+	if data, err := os.ReadFile(filepath.Join(brain, product.StateDir, saidState)); err == nil {
+		_ = json.Unmarshal(data, &out)
+	}
+	return out
+}
+
+// keepSaid brings up to date what the hooks keep of what each note of the brain says.
+func keepSaid(brain string) {
+	before, now := readSaid(brain), map[string]said{}
+	for _, shelf := range append([]string{"me"}, prefixed("projects/", projects(brain))...) {
+		entries, _ := os.ReadDir(filepath.Join(brain, filepath.FromSlash(shelf)))
+		for _, e := range entries {
+			rel := shelf + "/" + e.Name()
+			if !isNote(rel) {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(brain, filepath.FromSlash(rel)))
+			info, ierr := e.Info()
+			if err != nil || ierr != nil {
+				continue
+			}
+			s := said{Hash: saidHash(data), At: info.ModTime()}
+			if was, ok := before[rel]; ok && was.Hash == s.Hash {
+				s = was
+			}
+			now[rel] = s
+		}
+	}
+	dir := filepath.Join(brain, product.StateDir)
+	if os.MkdirAll(dir, 0o755) != nil || brainfs.IgnoreState(brain, saidState+"*") != nil {
+		return
+	}
+	data, err := json.Marshal(now)
+	if err != nil {
+		return
+	}
+	if tmp := filepath.Join(dir, saidState+".new"); os.WriteFile(tmp, data, 0o644) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, saidState))
+	}
 }
 
 // committed says whether a commit was made in the checkout at dir after start. It reads the reflog, where a pull or a

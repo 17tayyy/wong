@@ -291,16 +291,19 @@ wong asks at the end of a turn, once a session, when all of this holds:
 - The session is in a repo linked to a project, and since it began there is a new commit in
   that checkout, or the agent edited at least 5 files of linked repos with its edit tools.
   Files changed by a shell command are not counted.
-- No note of the project or of `me/` was written since then, by the agent or by `wong note
-  write`. wong looks at the brain's files, so a note that another session wrote there in
-  the meantime counts too.
+- No note says anything new since then, whether the agent wrote it with its tools or with
+  `wong note write`. Upkeep does not count: `wong note verify`, or a change of a note's
+  sources or tags. wong looks at the brain's files, so a note of the project or of `me/`
+  that another session wrote in the meantime does count. In Cursor, a note that `wong note
+  write` saves in another project does not, since wong cannot tell which session ran it.
 - A person is there. `claude -p`, the Agent SDK, `codex exec` and Cursor's background agents
   are never asked. Cursor does not tell wong when its CLI runs without a person, so there it
   may ask.
 
-It works in Claude Code, Codex and Cursor. For this, the machine keeps when each session
-began and the paths of the files it edited, in the brain's `.wong` folder, which never syncs,
-until 30 days after the session's last change. To turn it off on a machine, in
+It works in Claude Code and Codex. Cursor gets the same request, but it has not been tried in
+Cursor itself yet. For this, the machine keeps when each session began and the paths of the
+files it edited, until 30 days after the session's last change, and a hash of what each note
+says, all in the brain's `.wong` folder, which never syncs. To turn it off on a machine, in
 `~/.config/wong/config.yaml` or the file in `WONG_CONFIG`:
 
 ```yaml
