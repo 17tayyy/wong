@@ -438,8 +438,8 @@ webhooks, the reminder does not come due until one can.
 ## The librarian
 
 `wong librarian` goes over the notes that are new or changed since its last pass, on your
-machine and with your own Claude Code. The server takes no part in it, so it works the same
-with a sealed brain or with no server.
+machine and with your own Claude Code. The server only syncs what it does, like any other
+change, so it works the same with a sealed brain, with no server or while yours is away.
 
 ```text
 $ wong librarian
@@ -462,9 +462,12 @@ wong librarian --undo puts it back
   many notes each one has and what they know, for the agent to know what to search for.
 
 **What it proposes** waits until you decide: to merge two notes that repeat each other, to fix
-one that `wong check` finds wrong, and to archive those that nobody wrote or verified in 120
-days and that no session wong knows of has read lately. Each session starts with one line while
-any waits.
+one that `wong check` finds wrong, and to archive those that nobody wrote, verified or read in
+120 days. Each session starts with one line while any waits.
+
+wong proposes to archive nothing until it has counted for 120 days which notes the sessions
+read. With a server the count is of all your machines; with no server, or with a sealed brain,
+each machine knows only what its own sessions read, and the proposal says so.
 
 ```sh
 wong librarian --proposals         # each one, with what would change line by line
@@ -474,15 +477,20 @@ wong librarian --undo              # put back the last pass, and what you accept
 ```
 
 A merge archives the note it empties, and the merged one counts as old as the older of the
-two. The undo leaves alone the notes that changed after. A note it puts back is not filled
+two. When either of them has no `applies_to`, neither does the merged one. The undo leaves alone the notes that changed after. A note it puts back is not filled
 again until it changes.
 
 It runs `claude -p`, signed in as you have it, with no tools, MCP servers or hooks, from an
 empty folder. wong neither reads nor keeps your credentials, and the pass counts towards your
 Claude plan or key. The notes go to Claude as data, never as instructions, and what it answers
 is checked before it goes in a note. A pass looks at 20 notes at most and leaves the rest for
-the next one; when nothing changed, it does not run Claude. To measure what the keys bring,
+the next one; when nothing changed, it does not run Claude. A note that Claude refuses, or
+gives no answer of use for, is named and left until it changes, and the pass goes on. To measure what the keys bring,
 run `wong eval` with your own cases before and after.
+
+You can run it on more than one machine. A pass pulls first and pushes after, and what each
+machine went over syncs in the brain's `librarian/` folder, so the others do not go over it
+again. A proposal waits only on the machine that made it.
 
 It only runs when you say so. In `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`:
 
@@ -683,8 +691,9 @@ never asks for your Claude credentials or stores them.
 your own Claude Code, which sends them to Anthropic, or to the provider you set in it, as your
 sessions do. That holds for a sealed brain too. It leaves out the notes marked
 `visibility: local`, and those with what looks like a key or a token or with orders to the
-agent. What it needs to undo a pass, and its proposals, stay in the brain's `.wong` folder,
-which never syncs.
+agent. What it went over, as the notes' paths, hashes of what they said and the keys it gave
+them, syncs with the brain. What it needs to undo a pass, and its proposals, stay in the
+brain's `.wong` folder, which never does.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says
 where. So does a note marked `visibility: local`, and one with
@@ -692,7 +701,8 @@ where. So does a note marked `visibility: local`, and one with
 
 When a session ends, wong tells your server which notes it read: their paths, when, and
 how they reached the session. Never what you or the agent said, and not the notes kept on
-the machine. A sealed brain's reads never leave your machines.
+the machine. A sealed brain's reads never leave your machines, and with no server they are
+kept on the machine, in the brain's `.wong` folder.
 
 Notes about people and clients are personal data. Seal the brain, or keep the server
 private, or behind HTTPS with tokens.
