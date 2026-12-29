@@ -46,7 +46,8 @@ const (
 	mapNotes    = 5
 	mapsPerPass = 5
 	mapBytes    = 1500
-	// splits is how many times a pass asks again by halves for the keys of notes that got no answer of use together.
+	// splits is how many times a pass asks again by halves for the keys of notes that got no answer of use together. It
+	// is more than it takes to come to one note of a batch, so that every pass gets past one at least.
 	splits      = 6
 	idleDays    = 120
 	archiveMost = 10
@@ -186,6 +187,9 @@ type pass struct {
 	compared map[string]bool
 	// split and drawn count the batches of keys asked again by halves and the maps asked for.
 	split, drawn int
+	// waits are the notes left for the next pass, which got no answer of use along with others and no more halves to
+	// tell which of them is why.
+	waits map[string]bool
 }
 
 // skip leaves what Claude gave no answer of use for, and returns any other error.
@@ -213,7 +217,7 @@ func (l *Librarian) Pass(ctx context.Context) (Result, error) {
 	if err := st.save(l.Brain); err != nil {
 		return Result{}, err
 	}
-	p := &pass{Librarian: l, st: st, compared: map[string]bool{}}
+	p := &pass{Librarian: l, st: st, compared: map[string]bool{}, waits: map[string]bool{}}
 	err = p.run(ctx)
 	st.Proposals = slices.DeleteFunc(st.Proposals, func(pr Proposal) bool { return !l.holds(pr) })
 	p.res.Waiting = len(st.Proposals)
@@ -272,12 +276,14 @@ func (p *pass) run(ctx context.Context) error {
 	return nil
 }
 
-// look goes over some notes, and keeps that it did once it is through with them.
+// look goes over some notes, and keeps that it did once it is through with them, but for those that wait.
 func (p *pass) look(ctx context.Context, batch []item, findings map[string][]check.Finding, whole map[string]bool) error {
 	unread := slices.DeleteFunc(slices.Clone(batch), func(it item) bool { return p.st.read(it.path, says(it.note)) })
 	if err := p.fillKeys(ctx, unread); err != nil {
 		return err
 	}
+	waits := func(it item) bool { return p.waits[it.path] }
+	unread, batch = slices.DeleteFunc(unread, waits), slices.DeleteFunc(slices.Clone(batch), waits)
 	for _, it := range batch {
 		if found := findings[it.path]; len(found) > 0 {
 			if err := p.proposeFix(ctx, it, found, whole[it.path]); err != nil {
@@ -289,9 +295,12 @@ func (p *pass) look(ctx context.Context, batch []item, findings map[string][]che
 		return err
 	}
 	for _, it := range batch {
-		seen := p.st.Notes[it.path]
-		seen.Says, seen.Findings, seen.Turn = says(it.note), sumOf(findings[it.path]), p.st.turn(it.path)+1
-		p.st.Notes[it.path] = seen
+		p.st.take(it.path, func(n *looked) {
+			n.Says, n.Findings = says(it.note), sumOf(findings[it.path])
+			if now, ok := p.load(it.path); ok {
+				n.Keys = slices.DeleteFunc(n.Keys, func(k string) bool { return !slices.Contains(now.note.Keys, k) })
+			}
+		})
 		p.res.Looked++
 	}
 	return p.st.save(p.Brain)
@@ -366,12 +375,12 @@ func (p *pass) fillKeys(ctx context.Context, items []item) error {
 }
 
 // askKeys fills the keys of some notes, asking for each half when the answer for all is of no use, so that one note does
-// not leave the others without theirs.
+// not leave the others without theirs: only a note asked for alone is given up, and with no halves left the others wait.
 func (p *pass) askKeys(ctx context.Context, items []item) error {
 	var in notesIn
 	for i, it := range items {
 		n := asInput(i+1, it.note, keysBody)
-		n.Keys = without(it.note.Keys, p.st.keysOf(it.path))
+		n.Keys = without(it.note.Keys, p.st.last(it.path).Keys)
 		in.Notes = append(in.Notes, n)
 	}
 	var out struct {
@@ -388,13 +397,15 @@ func (p *pass) askKeys(ctx context.Context, items []item) error {
 		}
 		return p.askKeys(ctx, items[half:])
 	}
-	if err != nil {
+	if errors.Is(err, ErrAnswer) && len(items) > 1 {
 		for _, it := range items {
-			if other := p.skip(it.path, err); other != nil {
-				return other
-			}
+			p.waits[it.path] = true
 		}
+		p.res.Left += len(items)
 		return nil
+	}
+	if err != nil {
+		return p.skip(items[0].path, err)
 	}
 	for _, answer := range out.Notes {
 		if answer.ID < 1 || answer.ID > len(items) {
@@ -413,8 +424,8 @@ func (p *pass) setKeys(it *item, given []string) error {
 	if err != nil {
 		return err
 	}
-	before := p.st.Notes[it.path].Keys
-	theirs := without(n.Keys, p.st.keysOf(it.path))
+	before := p.st.last(it.path).Keys
+	theirs := without(n.Keys, before)
 	mine := pickKeys(given, theirs)
 	if len(mine) == 0 || slices.Equal(append(slices.Clone(theirs), mine...), n.Keys) {
 		return nil
@@ -434,9 +445,7 @@ func (p *pass) setKeys(it *item, given []string) error {
 	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: before}, data, it.when); err != nil {
 		return err
 	}
-	seen := p.st.Notes[it.path]
-	seen.Keys = mine
-	p.st.Notes[it.path] = seen
+	p.st.take(it.path, func(l *looked) { l.Keys = mine })
 	p.res.Keys = append(p.res.Keys, it.path)
 	it.data, it.note = data, again
 	return nil

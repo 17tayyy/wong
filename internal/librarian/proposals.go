@@ -331,7 +331,7 @@ func fixed(pr Proposal, it item) (*note.Note, time.Time) {
 func (p *pass) fix(pr Proposal) error {
 	it, _ := p.load(pr.Note)
 	n, when := fixed(pr, it)
-	return p.rewrite(pr, it, n, when, p.st.Notes[it.path].Keys)
+	return p.rewrite(pr, it, n, when, p.st.last(it.path).Keys)
 }
 
 // merged is the note a merge leaves, with what both had, its date, that of the oldest of them, and the keys in it that
@@ -348,7 +348,7 @@ func merged(st *state, pr Proposal, it, other item) (*note.Note, time.Time, []st
 		n.AppliesTo = union(n.AppliesTo, o.AppliesTo)
 	}
 	// The keys that were the librarian's in either note still are, unless a person wrote them in the other.
-	mine, others := st.keysOf(pr.Note), st.keysOf(pr.Other)
+	mine, others := st.last(pr.Note).Keys, st.last(pr.Other).Keys
 	written := union(without(n.Keys, mine), without(o.Keys, others))
 	mine = without(union(mine, others), written)
 	n.Keys = union(written, mine)
@@ -401,12 +401,10 @@ func (p *pass) rewrite(pr Proposal, it item, n *note.Note, when time.Time, keys 
 	if why := p.Rules.Refuse(data); why != "" {
 		return fmt.Errorf("%s stays as it is: %s", pr.Note, why)
 	}
-	seen := p.st.Notes[it.path]
-	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: seen.Keys, Accepted: &pr}, data, when); err != nil {
+	if err := p.write(change{Path: it.path, Before: it.data, Modified: it.when, KeysBefore: p.st.last(it.path).Keys, Accepted: &pr}, data, when); err != nil {
 		return err
 	}
-	seen.Keys = keys
-	p.st.Notes[it.path] = seen
+	p.st.take(it.path, func(l *looked) { l.Keys = keys })
 	return brain.Reindex(p.file(it.folder()))
 }
 

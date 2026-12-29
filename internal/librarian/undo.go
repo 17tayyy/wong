@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/memory/brain"
+	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/shelfindex"
 )
 
@@ -132,9 +133,11 @@ func (l *Librarian) back(st *state, c change) error {
 	if err := l.put(c.Path, c.Before, c.Modified); err != nil {
 		return err
 	}
-	seen := st.Notes[c.Path]
-	seen.Keys = c.KeysBefore
-	st.Notes[c.Path] = seen
+	was, err := note.Parse(c.Before)
+	if err != nil {
+		return err
+	}
+	st.take(c.Path, func(n *looked) { n.Says, n.Keys = says(was), c.KeysBefore })
 	if c.Accepted != nil {
 		return brain.Reindex(l.file(folder))
 	}

@@ -53,7 +53,8 @@ type state struct {
 	Undo []change `json:"undo,omitempty"`
 }
 
-// looked is a note as the librarian last saw it: what it said, the findings it had, and the keys that are the librarian's.
+// looked is a note as the librarian last saw it: what it said, the findings it had, and every key in it that is a
+// librarian's, whichever machine's gave it.
 type looked struct {
 	Says     string   `json:"says"`
 	Findings string   `json:"findings,omitempty"`
@@ -110,16 +111,32 @@ func loadState(dir string) (*state, error) {
 // all are the files of every machine, this one's first.
 func (st *state) all() []shared { return append([]shared{st.shared}, st.others...) }
 
-// turn is the last turn a librarian took at a note, and draw the last at the map of a shelf. They order what the machines
-// did without their clocks: only what was done last says how the note or the map is.
-func (st *state) turn(rel string) int {
-	last := 0
+// last is what the librarian that took the last turn at a note left, on any machine, with the keys of both when two took
+// it at once. Turns order what the machines did without their clocks: what was done before says nothing of the note now.
+func (st *state) last(rel string) looked {
+	var last looked
 	for _, s := range st.all() {
-		last = max(last, s.Notes[rel].Turn)
+		switch n, ok := s.Notes[rel]; {
+		case !ok || n.Turn < last.Turn:
+		case n.Turn > last.Turn:
+			last = n
+		default:
+			last.Keys = union(last.Keys, n.Keys)
+		}
 	}
+	last.Keys = slices.Clone(last.Keys)
 	return last
 }
 
+// take is this machine's turn at a note, which changes what the last one left.
+func (st *state) take(rel string, change func(*looked)) {
+	n := st.last(rel)
+	n.Turn++
+	change(&n)
+	st.Notes[rel] = n
+}
+
+// draw is the last turn a librarian took at the map of a shelf.
 func (st *state) draw(folder string) int {
 	last := 0
 	for _, s := range st.all() {
@@ -130,7 +147,7 @@ func (st *state) draw(folder string) int {
 
 // read says whether what a librarian last read in a note is what it says.
 func (st *state) read(rel, says string) bool {
-	last := st.turn(rel)
+	last := st.last(rel).Turn
 	return slices.ContainsFunc(st.all(), func(s shared) bool {
 		n, ok := s.Notes[rel]
 		return ok && n.Turn == last && n.Says == says
@@ -151,15 +168,6 @@ func (st *state) drew(folder, sum string) bool {
 		m, ok := s.Maps[folder]
 		return ok && m.Turn == last && m.From == sum
 	})
-}
-
-// keysOf are the keys of a note that are a librarian's, of any machine.
-func (st *state) keysOf(rel string) []string {
-	var out []string
-	for _, s := range st.all() {
-		out = union(out, s.Notes[rel].Keys)
-	}
-	return out
 }
 
 func (st *state) save(dir string) error {

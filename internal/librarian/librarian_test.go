@@ -609,3 +609,83 @@ func TestWhatSyncsNamesNoNoteKeptOnTheMachine(t *testing.T) {
 		t.Errorf("once a note stays on the machine what syncs is\n%s", got)
 	}
 }
+
+func TestOnlyTheNotesAskedForAloneAreGivenUp(t *testing.T) {
+	dir := t.TempDir()
+	f := &fake{keys: map[string][]string{}, merge: `{"same":false}`, map_: `{"topics":[]}`}
+	const notes, bad = 20, 7
+	for i := range notes {
+		name := fmt.Sprintf("n%02d", i)
+		put(t, dir, "projects/acme/"+name+".md", text(name, "About "+name, "", "Says "+name+"."), lately.Add(time.Duration(i)*time.Minute))
+		f.keys[name] = []string{"by " + name}
+		if i%3 == 0 {
+			f.mute = append(f.mute, name)
+		}
+	}
+	if len(f.mute) != bad || bad <= splits {
+		t.Fatalf("%d notes Claude refuses do not use up %d splits", len(f.mute), splits)
+	}
+	l := &Librarian{Brain: dir, Ask: f.ask}
+	filled, passes := 0, 0
+	for left := notes; left > 0; passes++ {
+		res := goOver(t, l)
+		if res.Looked == 0 || res.Looked+res.Left != left {
+			t.Fatalf("pass %d looked at %d notes of %d and left %d", passes+1, res.Looked, left, res.Left)
+		}
+		filled, left = filled+len(res.Keys), res.Left
+	}
+	if passes < 2 || filled != notes-bad {
+		t.Errorf("%d passes filled the keys of %d notes, of the %d that Claude answers for", passes, filled, notes-bad)
+	}
+	for i := range notes {
+		name := fmt.Sprintf("n%02d", i)
+		if n := parsed(t, dir, "projects/acme/"+name+".md"); (len(n.Keys) == 0) != slices.Contains(f.mute, name) {
+			t.Errorf("%s has the keys %q", name, n.Keys)
+		}
+	}
+	f.calls = nil
+	if goOver(t, l); len(f.calls) != 0 {
+		t.Errorf("with nothing left a pass asked %q", f.calls)
+	}
+}
+
+func TestAKeyAPersonWritesAgainIsTheirs(t *testing.T) {
+	dir := t.TempDir()
+	rel := "projects/acme/orca.md"
+	put(t, dir, rel, text("orca", "The orca CLI", "", "Use orca.exe."), lately)
+	f := &fake{keys: map[string][]string{"orca": {"killer whale", "cli"}}}
+	one := &Librarian{Brain: dir, Ask: f.ask}
+	goOver(t, one)
+	// The same folder with its state gone is another machine that synced with this one.
+	os.Rename(filepath.Join(dir, ".wong"), filepath.Join(dir, ".first"))
+	f.keys["orca"] = []string{"terminal"}
+	put(t, dir, rel, strings.Replace(read(t, dir, rel), "orca.exe", "orca-cli.exe", 1), time.Now())
+	goOver(t, one)
+	if n := parsed(t, dir, rel); !slices.Equal(n.Keys, []string{"terminal"}) {
+		t.Fatalf("the second machine left the keys %q", n.Keys)
+	}
+	f.keys["orca"] = []string{"shell"}
+	put(t, dir, rel, strings.NewReplacer("[terminal]", "[killer whale, terminal]", "orca-cli.exe", "orca").Replace(read(t, dir, rel)), time.Now())
+	goOver(t, one)
+	if n := parsed(t, dir, rel); !slices.Equal(n.Keys, []string{"killer whale", "shell"}) {
+		t.Errorf("the pass left the keys %q: a person wrote the first one again", n.Keys)
+	}
+}
+
+func TestKeysThatStayAreStillTheLibrarians(t *testing.T) {
+	dir := t.TempDir()
+	rel := "projects/acme/orca.md"
+	put(t, dir, rel, text("orca", "The orca CLI", "", "Use orca.exe."), lately)
+	f := &fake{keys: map[string][]string{"orca": {"killer whale"}}}
+	l := &Librarian{Brain: dir, Ask: f.ask}
+	goOver(t, l)
+	for i, keys := range [][]string{nil, {"terminal"}} {
+		os.Rename(filepath.Join(dir, ".wong"), filepath.Join(dir, fmt.Sprint(".machine", i)))
+		f.keys["orca"] = keys
+		put(t, dir, rel, strings.Replace(read(t, dir, rel), "orca.exe.", "orca.exe. Always.", 1), time.Now())
+		goOver(t, l)
+	}
+	if n := parsed(t, dir, rel); !slices.Equal(n.Keys, []string{"terminal"}) {
+		t.Errorf("the keys are %q: a machine that added none kept no word of whose those there were", n.Keys)
+	}
+}
