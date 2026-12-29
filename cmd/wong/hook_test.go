@@ -56,6 +56,26 @@ func TestClaudeHooksStayQuietInCursor(t *testing.T) {
 	}
 }
 
+// waitForFileClock returns once a new file is dated after the call: the system dates files some milliseconds behind time.Now.
+func waitForFileClock(t *testing.T) {
+	t.Helper()
+	called, path := time.Now(), filepath.Join(t.TempDir(), "clock")
+	for range 1000 {
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.ModTime().After(called) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("new files are still dated before the session began")
+}
+
 // workedSession starts a session with the hooks in a linked repo and makes a commit in it; it returns the input of its hooks.
 func workedSession(t *testing.T, id string) string {
 	t.Helper()
@@ -80,6 +100,7 @@ func workedSession(t *testing.T, id string) string {
 	if out, err := runWithInput(t, input, "hook", "session-start"); err != nil {
 		t.Fatalf("wong hook session-start: %v\n%s", err, out)
 	}
+	waitForFileClock(t)
 	t.Setenv("GIT_COMMITTER_DATE", time.Now().Add(time.Minute).Format(time.RFC3339))
 	git("commit", "-q", "--allow-empty", "-m", "work")
 	return input
