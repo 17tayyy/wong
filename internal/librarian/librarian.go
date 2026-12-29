@@ -126,8 +126,12 @@ func (l *Librarian) load(rel string) (item, bool) {
 	if err != nil {
 		return item{}, false
 	}
+	kept, err := note.KeptLocal(data)
+	if err != nil || kept {
+		return item{}, false
+	}
 	n, err := note.Parse(data)
-	if err != nil || n.Visibility != "" || len(secrets.Scan(data)) > 0 || l.Rules.Refuse(data) != "" {
+	if err != nil || len(secrets.Scan(data)) > 0 || l.Rules.Refuse(data) != "" {
 		return item{}, false
 	}
 	return item{path: rel, data: data, note: n, when: info.ModTime()}, true

@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/17tayyy/wong/internal/librarian"
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/note"
 )
 
 func newLibrarianCmd(brain *string) *cobra.Command {
@@ -65,8 +69,12 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 				rep, err := check.Run(ctx, opts)
 				return rep.Findings, err
 			}
-			res, err := lib.Pass(cmd.Context())
-			printPass(out, res)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			res, err := lib.Pass(ctx)
+			if err == nil || res.Looked+len(res.Keys)+len(res.Maps) > 0 {
+				printPass(out, res)
+			}
 			return err
 		},
 	}
@@ -181,8 +189,8 @@ func printProposals(out io.Writer, lib *librarian.Librarian) error {
 }
 
 // librarianNotice is the line a session starts with while proposals of the librarian wait for the user.
-func librarianNotice(brain string) string {
-	proposals, err := (&librarian.Librarian{Brain: brain}).Proposals()
+func librarianNotice(brain string, rules note.Rules) string {
+	proposals, err := (&librarian.Librarian{Brain: brain, Rules: rules}).Proposals()
 	if err != nil || len(proposals) == 0 {
 		return ""
 	}

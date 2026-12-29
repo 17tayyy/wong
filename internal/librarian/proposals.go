@@ -213,7 +213,7 @@ func (p *pass) idle(folders []string, byFolder map[string][]item) {
 		if n := len(slices.DeleteFunc(slices.Clone(p.st.Proposals), func(o Proposal) bool { return o.Kind != Archive })); n >= archiveMost {
 			return
 		}
-		p.propose(Proposal{Kind: Archive, Note: it.path, Why: fmt.Sprintf("nobody wrote or verified it since %s, and wong knows of no session that read it lately",
+		p.propose(Proposal{Kind: Archive, Note: it.path, Why: fmt.Sprintf("nobody wrote or verified it since %s, and wong knows of no session that has read it lately",
 			check.Since(it.note, it.when).Format(time.DateOnly))}, it)
 	}
 }

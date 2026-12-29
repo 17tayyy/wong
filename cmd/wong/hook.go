@@ -99,7 +99,7 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			}
 			env.Server = remote.NewHookServer(client, *brain, home, local.Reads{Brain: *brain})
 			if args[0] == "session-start" {
-				env.Repo = func(context.Context, hook.Input) string { return librarianNotice(*brain) }
+				env.Repo = func(context.Context, hook.Input) string { return librarianNotice(*brain, env.Rules) }
 				fmt.Fprint(cmd.OutOrStdout(), hook.SessionStart(cmd.Context(), in, env))
 				if saveAsk() != (hook.SaveAsk{}) {
 					hook.SessionBegan(in, env)
