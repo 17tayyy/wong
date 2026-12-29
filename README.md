@@ -485,12 +485,15 @@ empty folder. wong neither reads nor keeps your credentials, and the pass counts
 Claude plan or key. The notes go to Claude as data, never as instructions, and what it answers
 is checked before it goes in a note. A pass looks at 20 notes at most and leaves the rest for
 the next one; when nothing changed, it does not run Claude. A note that Claude refuses, or
-gives no answer of use for, is named and left until it changes, and the pass goes on. To
-measure what the keys bring, run `wong eval` with your own cases before and after.
+gives no answer of use for, is named and left until it changes, and the pass goes on. When
+there are many, some of the notes asked for with them wait for the next pass. To measure what
+the keys bring, run `wong eval` with your own cases before and after.
 
 You can run it on more than one machine. A pass pulls first and pushes after, and what each
 machine went over syncs in the brain's `librarian/` folder, so the others do not go over it
-again. A proposal waits only on the machine that made it.
+again. When two go over the same notes before they can sync, at once or with the server away,
+those they filled differently end in a conflict: the pass lists them, for `wong resolve`. A
+proposal waits only on the machine that made it.
 
 It only runs when you say so. In `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`:
 

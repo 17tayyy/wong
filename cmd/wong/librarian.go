@@ -38,7 +38,8 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			"the notes it looks at: at most --max a pass, and none when nothing changed. Notes with\n" +
 			"visibility: local, with what looks like a secret or with orders to the agent are left out.\n" +
 			"With a server it pulls before the pass and pushes after it, so that the notes the\n" +
-			"librarian of another machine went over are not gone over again.\n\n" +
+			"librarian of another machine went over are not gone over again; the notes both\n" +
+			"changed before they could sync are listed for wong resolve.\n\n" +
 			"--undo puts back what the last pass changed, and what you accepted since, but the notes\n" +
 			"that changed after. Agents: accept or discard a proposal only when the user says so.",
 		Args: cobra.NoArgs,
@@ -86,7 +87,7 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			if did {
 				push()
 			}
-			return err
+			return errors.Join(err, printConflicts(out, *brain))
 		},
 	}
 	cmd.Flags().IntVar(&most, "max", 0, fmt.Sprintf("look at no more than this many notes (default %d, or librarian.max in config.yaml)", librarian.DefaultMax))

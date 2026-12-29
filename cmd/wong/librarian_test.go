@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -349,6 +351,63 @@ func TestTwoMachinesRunTheLibrarianOnTheSameNotes(t *testing.T) {
 	}
 }
 
+func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
+	desktop := noteEnv(t)
+	claude := librarianClaude(t, map[string][]string{"orca": {"killer whale"}})
+	srv, join := librarianServer(t)
+	var away atomic.Bool
+	server := srv.Config.Handler
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if away.Load() {
+			http.Error(w, "away", http.StatusBadGateway)
+			return
+		}
+		server.ServeHTTP(w, r)
+	})
+	join("desktop")
+	mustRun(t, "push")
+	desktopHome, laptopHome := os.Getenv("HOME"), t.TempDir()
+	on := func(home string) {
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	}
+	on(laptopHome)
+	join("laptop")
+	mustRun(t, "pull")
+
+	on(desktopHome)
+	if out := mustRun(t, "librarian"); strings.Contains(out, "wong resolve") {
+		t.Errorf("with no conflict the pass says\n%s", out)
+	}
+	on(laptopHome)
+	away.Store(true)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["terminal"]}`), 0o644)
+	if out := mustRun(t, "librarian"); !strings.Contains(out, "keys  projects/acme/orca.md") {
+		t.Fatalf("with the server away the second machine says\n%s", out)
+	}
+	away.Store(false)
+	calls := len(claudeCalls(t, claude))
+	out := mustRun(t, "librarian")
+	if !strings.Contains(out, "1 file changed both here and on the server; compare with "+filepath.Join(laptopHome, ".wong/.wong/conflicts")+" and run wong resolve:\n   projects/acme/orca.md\n") {
+		t.Errorf("the pass does not list the conflict:\n%s", out)
+	}
+	mustRun(t, "resolve", "projects/acme/orca.md", "--keep", "server")
+	if out := mustRun(t, "librarian"); strings.Contains(out, "wong resolve") || len(claudeCalls(t, claude)) != calls {
+		t.Errorf("once it is resolved the pass ran claude %d times more and says\n%s", len(claudeCalls(t, claude))-calls, out)
+	}
+
+	orca := filepath.Join(laptopHome, ".wong/projects/acme/orca.md")
+	data, _ := os.ReadFile(orca)
+	os.WriteFile(orca, bytes.Replace(data, []byte("Use orca.exe."), []byte("Use orca-cli.exe."), 1), 0o644)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["shell"]}`), 0o644)
+	mustRun(t, "librarian")
+	on(desktopHome)
+	mustRun(t, "librarian")
+	if n, err := note.Load(filepath.Join(desktop, "projects/acme/orca.md")); err != nil || !slices.Equal(n.Keys, []string{"shell"}) {
+		t.Errorf("the keys of either librarian passed for a person's: %+v, %v", n, err)
+	}
+}
+
 func TestWithNoServerANoteThatWasReadIsNotForTheArchive(t *testing.T) {
 	brain := noteEnv(t)
 	librarianClaude(t, nil)
@@ -387,20 +446,29 @@ func TestWithNoServerANoteThatWasReadIsNotForTheArchive(t *testing.T) {
 func TestAProposalShowsTheHeaderItChanges(t *testing.T) {
 	brain := noteEnv(t)
 	librarianClaude(t, nil)
-	for name, extra := range map[string]string{"release": "tags: [ci]\napplies_to: [app/**]\nverified: 2026-12-01\n", "ship": "tags: [ci]\nkeys: [launch]\n"} {
-		os.WriteFile(filepath.Join(brain, "projects/acme", name+".md"), []byte("---\nname: "+name+
-			"\ndescription: How a release goes out to production\nkind: reference\nscope: project:acme\n"+extra+"---\n"+name+" it.\n"), 0o644)
+	// The fake keeps the first note it is given, which is the one written last.
+	lately := time.Now().Add(-time.Hour)
+	for _, n := range []struct {
+		name, extra string
+		when        time.Time
+	}{
+		{"release", "tags: [ci]\napplies_to: [app/**]\nverified: 2026-12-01\n", lately},
+		{"ship", "tags: [ci]\nkeys: [launch]\n", lately.Add(-time.Hour)},
+	} {
+		path := filepath.Join(brain, "projects/acme", n.name+".md")
+		os.WriteFile(path, []byte("---\nname: "+n.name+
+			"\ndescription: How a release goes out to production\nkind: reference\nscope: project:acme\n"+n.extra+"---\n"+n.name+" it.\n"), 0o644)
+		if err := os.Chtimes(path, n.when, n.when); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mustRun(t, "librarian")
 	out := mustRun(t, "librarian", "--proposals")
-	if strings.Contains(out, "merge projects/acme/ship.md into projects/acme/release.md") {
-		for _, want := range []string{"applies_to: app/** -> none\n", "keys: none -> launch\n", "verified: 2026-12-01 -> none\n"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("the proposal does not say %q:\n%s", want, out)
-			}
+	for _, want := range []string{"merge projects/acme/ship.md into projects/acme/release.md\n",
+		"applies_to: app/** -> none\n", "keys: none -> launch\n", "verified: 2026-12-01 -> none\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the proposal does not say %q:\n%s", want, out)
 		}
-	} else if !strings.Contains(out, "merge projects/acme/release.md into projects/acme/ship.md") || strings.Contains(out, "applies_to:") {
-		t.Errorf("the proposals are\n%s", out)
 	}
 	if strings.Contains(out, "tags:") {
 		t.Errorf("the proposal shows a field that stays the same:\n%s", out)
