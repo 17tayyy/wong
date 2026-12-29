@@ -99,7 +99,8 @@ func Folders(brain string) ([]string, error) {
 	return folders, nil
 }
 
-// Write creates a note in a folder and adds it to the folder's MEMORY.md.
+// Write creates a note in a folder and adds it to the folder's MEMORY.md. It refuses one with characters nobody sees;
+// whether to look for orders to the agent too, with note.Rules, is for the caller to decide.
 func Write(brain, folder string, n *note.Note) (string, error) {
 	stem, err := Stem(n.Name)
 	if err != nil {
@@ -109,6 +110,9 @@ func Write(brain, folder string, n *note.Note) (string, error) {
 	path := filepath.Join(brain, rel)
 	if _, err := os.Stat(path); err == nil {
 		return "", fmt.Errorf("%s already exists: edit it and run %s note verify", rel, product.Name)
+	}
+	if hidden := n.Hidden(); hidden != "" {
+		return "", fmt.Errorf("the note was not written: %s, which nobody sees; take it out", hidden)
 	}
 	n.Alias(stem)
 	data, err := n.Marshal()
@@ -136,7 +140,25 @@ func Stem(name string) (string, error) {
 	return stem, nil
 }
 
-// Move puts a note in another folder, updating its scope and both folders' MEMORY.md.
+// loadToMove reads a note that is about to change place, and refuses one with characters nobody sees, as Write does.
+func loadToMove(brain, rel string) (*note.Note, error) {
+	path := filepath.Join(brain, rel)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	n, err := note.Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if hidden := note.Hidden(data); hidden != "" {
+		return nil, fmt.Errorf("%s was not moved: %s, which nobody sees; take it out first", rel, hidden)
+	}
+	return n, nil
+}
+
+// Move puts a note in another folder, updating its scope and both folders' MEMORY.md. Like Archive and Unarchive, it
+// refuses what Write does, and leaves the orders to the agent to the caller.
 func Move(brain, rel, target string) (string, error) {
 	folder, scope, err := Folder(target)
 	if err != nil {
@@ -151,7 +173,7 @@ func Move(brain, rel, target string) (string, error) {
 		return "", fmt.Errorf("%s already exists", dest)
 	}
 	src := filepath.Join(brain, rel)
-	n, err := note.Load(src)
+	n, err := loadToMove(brain, rel)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +270,7 @@ func relocate(brain, rel, dest string) error {
 		return fmt.Errorf("%s already exists", dest)
 	}
 	src := filepath.Join(brain, rel)
-	n, err := note.Load(src)
+	n, err := loadToMove(brain, rel)
 	if err != nil {
 		return err
 	}

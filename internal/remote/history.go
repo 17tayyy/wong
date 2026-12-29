@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/17tayyy/wong/memory/check"
+	"github.com/17tayyy/wong/memory/reminder"
 )
 
 // ErrNotLatest marks an undo of a change that a later change to the same file already replaced.
@@ -133,6 +134,9 @@ func (s *Store) Undo(seq int64, machine string) error {
 	if ok && !prev.Deleted {
 		up.Sha, up.Content = prev.Sha, content
 	}
+	if err := s.allFit([]Upload{up}); err != nil {
+		return err
+	}
 	_, conflicts, err := s.Apply(machine, []Upload{up})
 	if err == nil && len(conflicts) > 0 {
 		err = fmt.Errorf("%s: %w", v.Path, ErrNotLatest)
@@ -149,6 +153,9 @@ func (s *Store) Restore(seq int64, base, machine string) error {
 	up := Upload{Path: v.Path, Base: base, Modified: time.Now().UTC().Format(time.RFC3339Nano)}
 	if !v.Deleted {
 		up.Sha, up.Content = v.Sha, content
+	}
+	if err := s.allFit([]Upload{up}); err != nil {
+		return err
 	}
 	_, conflicts, err := s.Apply(machine, []Upload{up})
 	if err == nil && len(conflicts) > 0 {
@@ -183,6 +190,9 @@ func (s *Store) UndoOp(op, machine string) (string, error) {
 			up.Sha, up.Content = prev.Sha, content
 		}
 		ups = append(ups, up)
+	}
+	if err := s.allFit(ups); err != nil {
+		return "", err
 	}
 	undo := NewOp("undo")
 	conflicts, err := s.ApplyOp(machine, undo, ups)
@@ -252,16 +262,17 @@ type Week struct {
 	Fixed    int       `json:"fixed"`
 }
 
-// Week counts what changed in the brain since a time.
+// Week counts what changed in the brain since a time, leaving out the reminders, which are no notes; those of a sealed
+// brain count, since the server cannot tell them apart.
 func (s *Store) Week(since time.Time) (Week, error) {
 	w := Week{Since: since.UTC(), Machines: []string{}}
-	at := since.UTC().Format(time.RFC3339)
-	err := s.db.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT path) FROM history WHERE created_at >= ?`, at).Scan(&w.Changes, &w.Files)
+	at, not := since.UTC().Format(time.RFC3339), reminder.Dir+"/%"
+	err := s.db.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT path) FROM history WHERE created_at >= ? AND path NOT LIKE ?`, at, not).Scan(&w.Changes, &w.Files)
 	if err == nil {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT path FROM history GROUP BY path HAVING MIN(created_at) >= ?)`, at).Scan(&w.Added)
+		err = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT path FROM history WHERE path NOT LIKE ? GROUP BY path HAVING MIN(created_at) >= ?)`, not, at).Scan(&w.Added)
 	}
 	if err == nil {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE deleted = 1 AND seq IN (SELECT seq FROM history WHERE created_at >= ?)`, at).Scan(&w.Removed)
+		err = s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE deleted = 1 AND seq IN (SELECT seq FROM history WHERE created_at >= ? AND path NOT LIKE ?)`, at, not).Scan(&w.Removed)
 	}
 	if err == nil {
 		err = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE closed_at >= ?`, at).Scan(&w.Fixed)
@@ -269,7 +280,7 @@ func (s *Store) Week(since time.Time) (Week, error) {
 	if err != nil {
 		return w, err
 	}
-	rows, err := s.db.Query(`SELECT DISTINCT machine FROM history WHERE created_at >= ? ORDER BY machine`, at)
+	rows, err := s.db.Query(`SELECT DISTINCT machine FROM history WHERE created_at >= ? AND path NOT LIKE ? ORDER BY machine`, at, not)
 	if err != nil {
 		return w, err
 	}

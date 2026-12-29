@@ -5,7 +5,7 @@
   <h1>Library</h1>
   <p class="desc">Every note in the brain, by shelf.{{with .Edition}} Last change {{stamp .When}} by {{who .Machine}}.{{end}}</p>
   {{with .Masthead.Corrections}}
-  <a class="callout red" href="/corrections">{{icon "triangle-alert"}}<span><b>{{.}} {{if eq . 1}}note needs{{else}}notes need{{end}} a correction.</b> They contradict their sources or may be out of date.</span><span class="go">Review {{icon "arrow-up-right"}}</span></a>
+  <a class="callout red" href="/corrections">{{icon "triangle-alert"}}<span><b>{{.}} {{if eq . 1}}note needs{{else}}notes need{{end}} a correction.</b> They contradict their sources, may be out of date or would be refused today.</span><span class="go">Review {{icon "arrow-up-right"}}</span></a>
   {{end}}
   <nav class="tabs" aria-label="Views">
     {{range .Filters}}<a href="/{{if .ID}}?show={{.ID}}{{end}}"{{if eq .ID $.Filter}} aria-current="true"{{end}}>{{icon (viewIcon .ID)}}{{.Label}}<span class="count">{{.Count}}</span></a>{{end}}

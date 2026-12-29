@@ -9,4 +9,5 @@ func init() {
 	product.ConfigDir = "wong"
 	product.MaintainSkill = "wong:maintain-brain"
 	product.ServerNeedsSources = false
+	product.SessionShowsUserReminders = true
 }

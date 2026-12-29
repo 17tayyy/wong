@@ -292,6 +292,17 @@ func sealBrain(cmd *cobra.Command, u *ui.UI, client *remote.Client, brain string
 	if len(st.Conflicts) > 0 {
 		return errors.New("some files changed both here and on the server: resolve them with wong resolve before sealing, which replaces the server's copies")
 	}
+	held, err := remote.Held(brain, st, client.Rules)
+	if err != nil {
+		return err
+	}
+	if len(held) > 0 {
+		var list strings.Builder
+		for _, r := range held {
+			fmt.Fprintf(&list, "\n   %s: %s", r.Path, r.Reason)
+		}
+		return fmt.Errorf("the server would lose its copy of notes that cannot be pushed: fix them before sealing, which replaces the server's copies:%s", list.String())
+	}
 	if len(st.Files) > 0 && !agreed {
 		switch {
 		case u.CanAsk():

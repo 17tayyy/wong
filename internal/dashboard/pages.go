@@ -20,6 +20,7 @@ import (
 	brainfs "github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/reminder"
 )
 
 type page struct {
@@ -686,6 +687,9 @@ func (d *Dashboard) save(w http.ResponseWriter, r *http.Request, machine string)
 	case errors.As(err, &ne) && ne.Kind == remote.ErrChanged:
 		retry("This note changed since you opened it. Your text is below: copy what you need, open the note again and redo the edit there.")
 		return
+	case errors.As(err, &ne) && ne.Kind == remote.ErrUnfit && wantsJSON(r):
+		jsonError(w, http.StatusUnprocessableEntity, ne.Msg)
+		return
 	case errors.As(err, &ne):
 		retry(ne.Msg)
 		return
@@ -805,7 +809,7 @@ func (d *Dashboard) week(w http.ResponseWriter, r *http.Request, machine string)
 			return
 		}
 		for _, c := range changes {
-			if c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
+			if _, isReminder := reminder.IDOf(c.Path); isReminder || c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
 				continue
 			}
 			i, ok := byPath[c.Path]
@@ -876,6 +880,11 @@ func (d *Dashboard) history(w http.ResponseWriter, r *http.Request, machine stri
 }
 
 func (d *Dashboard) change(w http.ResponseWriter, r *http.Request, machine string) {
+	d.showChange(w, r, machine, nil)
+}
+
+// showChange shows a change, with why it was not undone or restored when it would bring back a note that is refused.
+func (d *Dashboard) showChange(w http.ResponseWriter, r *http.Request, machine string, unfit *remote.NoteError) {
 	seq, err := strconv.ParseInt(r.PathValue("seq"), 10, 64)
 	if err != nil {
 		http.NotFound(w, r)
@@ -915,6 +924,11 @@ func (d *Dashboard) change(w http.ResponseWriter, r *http.Request, machine strin
 	case "changed":
 		p.Error = "The file changed while you were looking at it. Nothing was restored; look again and retry."
 	}
+	if unfit != nil {
+		p.Error = unfit.Msg
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+	}
 	d.render(w, "change", p)
 }
 
@@ -932,6 +946,11 @@ func (d *Dashboard) undo(w http.ResponseWriter, r *http.Request, machine string)
 	err = d.store.Undo(seq, dashboardPrefix+machine)
 	if errors.Is(err, remote.ErrNotLatest) {
 		http.Redirect(w, r, "/changes/"+strconv.FormatInt(seq, 10)+"?error=later", http.StatusSeeOther)
+		return
+	}
+	var ne *remote.NoteError
+	if errors.As(err, &ne) && ne.Kind == remote.ErrUnfit {
+		d.showChange(w, r, machine, ne)
 		return
 	}
 	if err != nil {
@@ -955,6 +974,11 @@ func (d *Dashboard) restore(w http.ResponseWriter, r *http.Request, machine stri
 	err = d.store.Restore(seq, r.FormValue("base"), dashboardPrefix+machine)
 	if errors.Is(err, remote.ErrNotLatest) {
 		http.Redirect(w, r, "/changes/"+strconv.FormatInt(seq, 10)+"?error=changed", http.StatusSeeOther)
+		return
+	}
+	var ne *remote.NoteError
+	if errors.As(err, &ne) && ne.Kind == remote.ErrUnfit {
+		d.showChange(w, r, machine, ne)
 		return
 	}
 	if err != nil {

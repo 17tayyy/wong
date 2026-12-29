@@ -58,6 +58,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "wong hook stop --agent codex",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

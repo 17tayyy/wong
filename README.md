@@ -171,7 +171,8 @@ flowchart LR
   - call an issue open that is closed;
   - cite a commit that is on no remote branch;
   - link to a note that does not exist;
-  - leave work for a deploy that has already happened.
+  - leave work for a deploy that has already happened;
+  - hold [hidden text or orders to the agent](#notes-that-carry-orders).
 - **Kept by the agents.** wong never calls a model. Its hooks bring the outdated notes
   into each session, and the agent fixes them with the `maintain-brain` skill.
 - **There when it matters.** When you send a message, the agent gets the project's notes
@@ -179,6 +180,9 @@ flowchart LR
   cite that file or apply to it: pitfalls first, and marked when they look outdated. When
   it saves a note, wong tells it what the note is missing. Before a commit, `wong
   precheck` warns about the pitfalls noted on the files it touches.
+- **Asks for what was learned.** When a session has done work and saved no note, wong asks
+  the agent, [once](#saving-what-a-session-learned), to save the pitfalls, decisions and
+  preferences worth keeping.
 - **Learns what serves.** wong counts the notes each session reads. The search moves the
   most useful up, and the brain's `MEMORY.md` files list the most read after the core.
 - **Your server.** `wong serve` is a single binary with SQLite, or a Docker image. It
@@ -200,10 +204,12 @@ the machine:
 | OpenCode | A plugin in `~/.config/opencode/plugins`, for OpenCode 1 and 2, and the skill |
 
 Each one calls `wong hook` when a session starts, with each message of the user, before it
-reads or edits a file, after it writes a note and when the session ends. A message brings
-the notes of the project that have to do with it, once per session. OpenCode can only add
-to a tool's result, so there the notes on a file come right after it reads it, a message
-brings none, and its session ends with each turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
+reads or edits a file, after it writes a note, when it finishes a turn and when the session
+ends. A message brings the notes of the project that have to do with it, once per session.
+OpenCode can only add to a tool's result, so there the notes on a file come right after it
+reads it, a message brings none, its session ends with each turn and wong never
+[asks it to save](#saving-what-a-session-learned): it has no hook that keeps the agent going
+at the end of a turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
 reach the brain over [MCP](#mcp).
 
 ## What the agent sees
@@ -269,6 +275,43 @@ Fix it now, in one edit:
   file:acme-api/app/billing/webhooks.py
 ```
 
+When it finishes a turn, after a commit and with no note saved, once a session:
+
+```text
+wong: this session has done work and saved no note in the brain. Before you finish, look
+back for what it learned that the code and its history do not say: a pitfall (what was
+tried and failed, or what is fragile), a decision and why, or what the user prefers or
+corrected. Save what is worth it, at most 3 notes: […] Nothing to save is a valid answer.
+```
+
+### Saving what a session learned
+
+wong asks at the end of a turn, once a session, when all of this holds:
+
+- The session is in a repo linked to a project, and since it began there is a new commit in
+  that checkout, or the agent edited at least 5 files of linked repos with its edit tools.
+  Files changed by a shell command are not counted.
+- No note says anything new since then, whether the agent wrote it with its tools or with
+  `wong note write`. Upkeep does not count: `wong note verify`, or a change of a note's
+  sources or tags. wong looks at the brain's files, so a note of the project or of `me/`
+  that another session wrote in the meantime does count. In Cursor, a note that `wong note
+  write` saves in another project does not, since wong cannot tell which session ran it.
+- A person is there. `claude -p`, the Agent SDK, `codex exec` and Cursor's background agents
+  are never asked. Cursor does not tell wong when its CLI runs without a person, so there it
+  may ask.
+
+It works in Claude Code and Codex. In Cursor it has been tried with the part of its CLI
+that runs the hooks, but not yet in a whole session. For this, the machine keeps when each
+session began and the paths of the files it edited, until 30 days after the session's last
+change, and a hash of what each note says, all in the brain's `.wong` folder, which never
+syncs. To turn it off on a machine, in `~/.config/wong/config.yaml` or the file in
+`WONG_CONFIG`:
+
+```yaml
+save:
+  ask: false
+```
+
 ## Notes
 
 A note is Claude Code's memory format plus a few fields:
@@ -305,11 +348,89 @@ Notes point to their sources instead of copying their state. Write "tracked in E
 not "ENG-15 is in progress".
 
 A note that is no longer needed goes to the archive with `wong note archive`: out of the
-index, the checks and search, until `wong note unarchive` brings it back. `wong tidy`
-proposes the notes to archive, the superseded ones among them.
+index, the checks and search, until `wong note unarchive` brings it back. Of an archived
+note, `wong check` only looks for characters nobody sees and orders to the agent, as told
+below. `wong tidy` proposes the notes to archive, the superseded ones among them.
+
+### Notes that carry orders
+
+What a note says reaches every session, and an agent may write one after reading an issue
+or an error that someone else wrote. So wong checks each note, and the `MEMORY.md` of each
+shelf, before it takes it:
+
+1. **Characters nobody sees**: zero width characters, changes of direction, Unicode tag
+   characters and control characters. wong always refuses them, and says which one it is
+   and on which line. The joiners that emojis, Persian or Hindi need are fine.
+2. **Text that orders the agent** to skip its instructions, to hide something from the user,
+   or to send secrets, keys or environment variables out. wong does not save the note, and
+   tells the agent why and to tell you.
+
+The check is a fixed list of patterns in English and Spanish, not a model: it stops the
+known ways to say it, not every way. A note may talk about these orders. Text between
+quotation marks or as code is not taken as an order, but quoting only the address, a path or
+a variable in an order to send something to an address does not excuse it. The examples of a
+note that names prompt injection, or an attack on the agent, as its subject are not taken as
+orders either. A command that sends out your environment or a file of secrets is an order as
+code too, except in such an example. In a list, an item that names an injection says nothing
+of the next ones, and in a `MEMORY.md` each line is looked at on its own.
+
+It runs when an agent writes a note in the brain's folder, in `wong note write`, over MCP,
+in the dashboard, on import, when a note is moved, archived or brought back from the
+history, and on a push: on your machine first, and on the server for each file it gets. A
+refused note that an agent already wrote in the folder stays there, and does not leave the
+machine; if it was moved there by hand, the server keeps the old copy meanwhile. A sealed
+brain is only checked on your machines, since the server cannot read it, and `wong keys
+seal` waits until the notes the server already holds pass, the ones you moved included.
+What a pull brings is not checked again. `wong check` lists the notes, archived ones and
+`MEMORY.md` included, already in the brain that would not pass, and changes none.
+
+A [reminder](#reminders) reaches the agent too, so it is checked when it is left and on a
+push. When a session starts, one already in the brain that would not pass shows as a warning
+with the reason, instead of its text, until it is marked done.
+
+`~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`, sets the second check on each
+machine and on the server. A browser that opens a sealed brain follows the server's. The
+first check cannot be turned off.
+
+```yaml
+injection:
+  orders: true            # false turns the second check off, your patterns included
+  patterns:               # more patterns to refuse, as Go regular expressions
+    - (?i)always approve
+```
 
 `wong precheck --install` adds wong to a repo's pre-commit hook: a commit that touches a
 file with a pitfall noted on it prints the pitfall, and goes through all the same.
+
+## Reminders
+
+What a session leaves undone, and is neither knowledge for a note nor big enough for a task,
+goes in a reminder of its project:
+
+```sh
+wong reminder add "Delete the note on the old webhook" --when issue:ENG-15
+wong reminder add "See how the trial went" --when 2026-12-17 --for user
+wong reminder ls            # what is left to do, and what each one waits for
+wong reminder done k7m2xq   # it leaves the lists; the brain keeps who did it and when
+```
+
+Without `--when` it is due from the next session on. Otherwise it comes due on a date, at
+9:00 in the time zone of the machine it was left on, or when something happens:
+`issue:<ref>` closes, done or canceled, in Linear (`ENG-15`) or GitHub
+(`acme/acme-api#15`), `release:<repo>` gets its next `v*` tag, or `main:<repo>` gets new
+commits on its main branch. The server hears of it by its [webhooks](#webhooks), and each
+machine, with or without them, looks at its own clone, as of its last fetch. What the repo
+already has when you leave the reminder does not count, even if your clone has yet to fetch
+it: `wong reminder add` asks the clone's remote with `git ls-remote`. One left where there is
+no clone, as over MCP, starts to count, for the machines, when one that has it first looks at
+it. A session that starts in the project shows the ones that are due, for the agent and for the
+user, until someone marks them done.
+
+They sync, and are encrypted, with the rest of the brain, as files in `reminders/`, but they
+are not notes: no index, search or check brings them. To see whether a GitHub issue closed,
+the machine asks GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, or as `gh` is signed in. `wong
+reminder add` warns when the machine cannot read the issue, in Linear or GitHub: without
+webhooks, the reminder does not come due until one can.
 
 ## The server
 
@@ -389,9 +510,10 @@ connected machine to open it signed in. You can:
 Webhooks turn changes elsewhere into tasks on the notes they affect. Each task closes by
 itself once the fixed note reaches the server.
 
-- **GitHub:** push events at `/hooks/github`. A task is left by a push to the default
+- **GitHub:** push and issues events at `/hooks/github`. A task is left by a push to the default
   branch that removes a file a note cites. A new `v*` tag or a push to the main branch
-  also leaves one on the notes marked `pending` for it.
+  also leaves one on the notes marked `pending` for it. The issues events make due the
+  reminders that wait for a GitHub issue to close.
 - **Linear:** issue events at `/hooks/linear`. An issue that a note cites leaves a task
   when it is completed or canceled.
 
@@ -415,7 +537,9 @@ Linear from the same page:
   holds the pull request, and a late answer still shows. When no machine has synced the
   brain for a week, or the brain moved to another server, the check is skipped at once.
   GitHub sends pushes only to apps that may read code; wong reads the lists of files,
-  never what they hold.
+  never what they hold. An app made before wong had reminders does not hear of issues: give
+  it the Issues permission, read-only, and the Issues event in its settings on GitHub, and
+  accept the change where it is installed.
 - **Linear.** With `WONG_LINEAR_CLIENT_ID` and `WONG_LINEAR_WEBHOOK_SECRET` from a Linear
   OAuth application, **Connect Linear** lets wong read a workspace. The issues that close
   reach the brain, and the machines get a read-only token that renews itself each day,
@@ -429,7 +553,7 @@ Linear from the same page:
 
 The server speaks MCP over Streamable HTTP at `/mcp`, with these tools:
 
-`get_context` · `search_notes` · `read_note` · `write_note` · `edit_note` · `verify_note` · `move_note` · `archive_note` · `delete_note`
+`get_context` · `search_notes` · `read_note` · `write_note` · `edit_note` · `verify_note` · `move_note` · `archive_note` · `delete_note` · `add_reminder` · `list_reminders` · `done_reminder`
 
 They follow the same rules as the skill, and every change is signed with the token that
 made it.
@@ -466,6 +590,7 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong check` | Check every note against what it cites |
 | `wong precheck` | Warn before a commit about the pitfalls noted on the files it touches |
 | `wong note show/search/write/verify/move/archive/unarchive/remove` | Read and write notes the way agents should |
+| `wong reminder add/ls/done` | Leave what is left to do in a project, list it and mark it done |
 | `wong tags` | List the tags in use |
 | `wong tidy` | List duplicate preferences, notes in the wrong folder, notes that grow by additions and notes to archive |
 | `wong skills save` | Record where your skills come from, and keep the ones that have no source |
@@ -477,7 +602,7 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong open` | Open the dashboard in a browser, signed in |
 | `wong tasks` | List the tasks that webhooks left |
 | `wong eval` | Measure whether the search finds the notes it should, for a file of cases |
-| `wong hook` | What the agents call when a session starts, with each message, around a tool and when it ends |
+| `wong hook` | What the agents call when a session starts, with each message, around a tool, at the end of a turn and when the session ends |
 | `wong mcp` | Serve the brain over MCP on stdio |
 | `wong obsidian export/import` | Move notes between the brain and an Obsidian vault |
 
@@ -487,11 +612,14 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 
 Your brain stays on your machines and your server, and a sealed one is only readable on
 your machines. wong talks to your server and, once you connect it or give it a key, to
-Linear; a server with a GitHub App talks to GitHub. Nothing else. It never asks for your
-Claude credentials or stores them.
+Linear; a server with a GitHub App talks to GitHub, and so does a machine with a reminder
+that waits for a GitHub issue, to ask for that issue. For a reminder that waits
+for a repo's release or push, git asks that repo's own remote, once, what it has. Nothing else. It
+never asks for your Claude credentials or stores them.
 
 A note that looks like it holds a key or a token stays on the machine, and the push says
-where. So does a note marked `visibility: local`.
+where. So does a note marked `visibility: local`, and one with
+[hidden text or orders to the agent](#notes-that-carry-orders).
 
 When a session ends, wong tells your server which notes it read: their paths, when, and
 how they reached the session. Never what you or the agent said, and not the notes kept on

@@ -18,6 +18,7 @@ import (
 	"github.com/17tayyy/wong/internal/seal"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/hook"
+	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/search"
 )
 
@@ -32,6 +33,10 @@ type Client struct {
 	Key    *seal.Key
 	State  string
 	Linear linear.OAuth
+	// Rules are how the notes this machine pushes are checked for orders to the agent that reads them.
+	Rules note.Rules
+	// Mirror pushes every note as it is, to a copy of the brain on this same machine.
+	Mirror bool
 	clear  bool
 }
 
@@ -46,9 +51,14 @@ func (c *Client) Changes(ctx context.Context, since int64) ([]Change, int64, err
 }
 
 func (c *Client) Push(ctx context.Context, pushes []Upload) ([]string, []Change, error) {
+	out, err := c.push(ctx, pushes)
+	return out.Accepted, out.Conflicts, err
+}
+
+func (c *Client) push(ctx context.Context, pushes []Upload) (pushResponse, error) {
 	var out pushResponse
 	err := c.do(ctx, http.MethodPost, "/api/push", pushRequest{Changes: pushes}, &out)
-	return out.Accepted, out.Conflicts, err
+	return out, err
 }
 
 // Standing returns what the service that runs the accounts says of this one; a server that keeps no standing has

@@ -16,4 +16,7 @@ var (
 	MaintainSkill = "kamar:maintain-brain"
 	// ServerNeedsSources says whether the product's server refuses a new note of a kind that cites when it has no sources.
 	ServerNeedsSources = true
+	// SessionShowsUserReminders says whether a session starts with the reminders for the user beside the agent's; a
+	// product that shows them to the user somewhere else turns it off.
+	SessionShowsUserReminders = true
 )

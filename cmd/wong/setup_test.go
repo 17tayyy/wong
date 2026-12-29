@@ -339,10 +339,11 @@ func TestSetupAddsWongToCursor(t *testing.T) {
 	if err := json.Unmarshal(first, &config); err != nil {
 		t.Fatalf("hooks.json: %v\n%s", err, first)
 	}
-	if config.Version != 1 || len(config.Hooks["stop"]) != 1 || config.Hooks["stop"][0].Command != "[ -x ~/x.sh ] && ~/x.sh >/dev/null" {
-		t.Errorf("hooks.json lost another tool's hook:\n%s", first)
+	if config.Version != 1 || len(config.Hooks["stop"]) != 2 || config.Hooks["stop"][0].Command != "[ -x ~/x.sh ] && ~/x.sh >/dev/null" {
+		t.Fatalf("hooks.json lost another tool's hook:\n%s", first)
 	}
-	for event, want := range map[string]string{"sessionStart": "session-start", "sessionEnd": "session-end", "beforeSubmitPrompt": "user-prompt-submit", "preToolUse": "pre-tool-use", "postToolUse": "post-tool-use"} {
+	config.Hooks["stop"] = config.Hooks["stop"][1:]
+	for event, want := range map[string]string{"sessionStart": "session-start", "sessionEnd": "session-end", "beforeSubmitPrompt": "user-prompt-submit", "preToolUse": "pre-tool-use", "postToolUse": "post-tool-use", "stop": "stop"} {
 		if h := config.Hooks[event]; len(h) != 1 || h[0].Command != "wong hook "+want+" --agent cursor" || h[0].Timeout == 0 {
 			t.Errorf("%s = %+v", event, h)
 		}
