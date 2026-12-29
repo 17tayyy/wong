@@ -1,4 +1,4 @@
-// Package hook answers the hooks of Claude Code, Codex, Cursor and OpenCode: context when a session starts, notes on the files an agent touches, a check of each note it writes, and a brain snapshot when it ends.
+// Package hook answers the hooks of Claude Code, Codex, Cursor and OpenCode: context when a session starts, notes on the files an agent touches, a check of each note it writes, a request to save what it learned, and a brain snapshot when it ends.
 package hook
 
 import (
@@ -33,7 +33,9 @@ const (
 
 // Input is the part of a hook's JSON input that the brain's tool reads.
 type Input struct {
-	SessionID      string   `json:"session_id"`
+	SessionID string `json:"session_id"`
+	// ConversationID is the session in the hooks of Cursor that send no session_id.
+	ConversationID string   `json:"conversation_id"`
 	Cwd            string   `json:"cwd"`
 	WorkspaceRoots []string `json:"workspace_roots"`
 	CursorVersion  string   `json:"cursor_version"`
@@ -53,6 +55,14 @@ type Input struct {
 	} `json:"tool_input"`
 	// Prompt is the user's message, for UserPromptSubmit; the hook reads it and keeps nothing of it.
 	Prompt string `json:"prompt"`
+	// StopHookActive says, for Stop, that the agent goes on because a Stop hook asked it to; Cursor counts those times.
+	StopHookActive bool `json:"stop_hook_active"`
+	LoopCount      int  `json:"loop_count"`
+	// Status is how a turn of Cursor ended: completed, aborted or error.
+	Status         string `json:"status"`
+	TranscriptPath string `json:"transcript_path"`
+	// Background says, as a session of Cursor starts, that it is a background agent's.
+	Background bool `json:"is_background_agent"`
 }
 
 type Env struct {

@@ -22,9 +22,9 @@ import (
 func newHookCmd(home string, brain *string) *cobra.Command {
 	var agent string
 	var detached bool
-	kinds := []string{"session-start", "session-end", "pre-tool-use", "post-tool-use", "user-prompt-submit"}
+	kinds := []string{"session-start", "session-end", "pre-tool-use", "post-tool-use", "user-prompt-submit", "stop"}
 	cmd := &cobra.Command{
-		Use:       "hook session-start|session-end|pre-tool-use|post-tool-use|user-prompt-submit",
+		Use:       "hook session-start|session-end|pre-tool-use|post-tool-use|user-prompt-submit|stop",
 		Short:     "Answer the hooks of Claude Code, Codex, Cursor and OpenCode (wong setup installs them)",
 		Args:      cobra.ExactArgs(1),
 		ValidArgs: kinds,
@@ -72,10 +72,16 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 				fmt.Fprint(cmd.OutOrStdout(), hook.FileNotes(in, env))
 				return nil
 			case "post-tool-use":
+				if saveAsk() != (hook.SaveAsk{}) {
+					hook.SessionEdited(in, env)
+				}
 				fmt.Fprint(cmd.OutOrStdout(), hook.NoteWritten(in, env))
 				return nil
 			case "user-prompt-submit":
 				fmt.Fprint(cmd.OutOrStdout(), promptContext(env.Agent, hook.PromptNotes(in, env, promptPick)))
+				return nil
+			case "stop":
+				fmt.Fprint(cmd.OutOrStdout(), hook.AskToSave(in, env, saveAsk()))
 				return nil
 			}
 			if c := linearClient(cmd.Context(), *brain, cmd.ErrOrStderr()); c != nil {
@@ -89,6 +95,9 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			env.Server = remote.NewHookServer(client, *brain, home, local.Reads{Brain: *brain})
 			if args[0] == "session-start" {
 				fmt.Fprint(cmd.OutOrStdout(), hook.SessionStart(cmd.Context(), in, env))
+				if saveAsk() != (hook.SaveAsk{}) {
+					hook.SessionBegan(in, env)
+				}
 				return nil
 			}
 			if err := hook.SessionEnd(cmd.Context(), in, env); err != nil {

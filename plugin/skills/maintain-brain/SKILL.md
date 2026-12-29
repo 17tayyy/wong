@@ -1,6 +1,6 @@
 ---
 name: maintain-brain
-description: Keep the wong brain true. Use when wong hands you pending tasks, when `wong check` reports stale or review findings, when asked to maintain or clean the brain, and whenever you write or update a memory note.
+description: Keep the wong brain true. Use when wong hands you pending tasks, when `wong check` reports stale or review findings, when asked to maintain or clean the brain, when wong asks you to save what a session learned, and whenever you write or update a memory note.
 ---
 
 # Maintain the wong brain
@@ -171,6 +171,24 @@ links to it still work. The session start says how many a project keeps.
   `check` keeps flagging one whose subject is gone, offer to archive it, several at once
   if you can. Once the user agrees, `wong note archive <note>`; `wong note unarchive
   <note>` brings one back when it matters again.
+
+## When wong asks what the session learned
+
+Once a session, when it did work and saved no note, wong asks you at the end of a turn to
+save what is worth keeping. Verifying a note, or putting its sources or tags in order, is
+upkeep and not saving: wong still asks. Look back over the session for what the next agent could not
+get from the code or its history:
+
+- a **pitfall**: what you tried and failed, or what turned out fragile;
+- a **decision** and why, with what it ruled out;
+- a **preference**: what the user corrected or asked you to do always, or never.
+
+Save at most three, the ones that would have saved you the most time, each as the next
+section says: search first, and update the note that covers it instead of writing another.
+Leave out how the work stands, what you did and what is left: that lives in git, the issue
+tracker and `wong reminder add`. Do not write a note to have something to show: "nothing to
+save" is a valid answer, and the usual one after routine work. Then tell the user in one
+line what you saved, or that there was nothing.
 
 ## Writing a note
 

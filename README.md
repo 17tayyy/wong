@@ -180,6 +180,9 @@ flowchart LR
   cite that file or apply to it: pitfalls first, and marked when they look outdated. When
   it saves a note, wong tells it what the note is missing. Before a commit, `wong
   precheck` warns about the pitfalls noted on the files it touches.
+- **Asks for what was learned.** When a session has done work and saved no note, wong asks
+  the agent, [once](#saving-what-a-session-learned), to save the pitfalls, decisions and
+  preferences worth keeping.
 - **Learns what serves.** wong counts the notes each session reads. The search moves the
   most useful up, and the brain's `MEMORY.md` files list the most read after the core.
 - **Your server.** `wong serve` is a single binary with SQLite, or a Docker image. It
@@ -201,10 +204,12 @@ the machine:
 | OpenCode | A plugin in `~/.config/opencode/plugins`, for OpenCode 1 and 2, and the skill |
 
 Each one calls `wong hook` when a session starts, with each message of the user, before it
-reads or edits a file, after it writes a note and when the session ends. A message brings
-the notes of the project that have to do with it, once per session. OpenCode can only add
-to a tool's result, so there the notes on a file come right after it reads it, a message
-brings none, and its session ends with each turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
+reads or edits a file, after it writes a note, when it finishes a turn and when the session
+ends. A message brings the notes of the project that have to do with it, once per session.
+OpenCode can only add to a tool's result, so there the notes on a file come right after it
+reads it, a message brings none, its session ends with each turn and wong never
+[asks it to save](#saving-what-a-session-learned): it has no hook that keeps the agent going
+at the end of a turn. Codex runs no hook until you trust wong's in Codex with `/hooks`. Other agents
 reach the brain over [MCP](#mcp).
 
 ## What the agent sees
@@ -268,6 +273,43 @@ Fix it now, in one edit:
   to it and delete this one
 - declare what it cites in `sources`, so wong notices when it changes: linear:ENG-15,
   file:acme-api/app/billing/webhooks.py
+```
+
+When it finishes a turn, after a commit and with no note saved, once a session:
+
+```text
+wong: this session has done work and saved no note in the brain. Before you finish, look
+back for what it learned that the code and its history do not say: a pitfall (what was
+tried and failed, or what is fragile), a decision and why, or what the user prefers or
+corrected. Save what is worth it, at most 3 notes: […] Nothing to save is a valid answer.
+```
+
+### Saving what a session learned
+
+wong asks at the end of a turn, once a session, when all of this holds:
+
+- The session is in a repo linked to a project, and since it began there is a new commit in
+  that checkout, or the agent edited at least 5 files of linked repos with its edit tools.
+  Files changed by a shell command are not counted.
+- No note says anything new since then, whether the agent wrote it with its tools or with
+  `wong note write`. Upkeep does not count: `wong note verify`, or a change of a note's
+  sources or tags. wong looks at the brain's files, so a note of the project or of `me/`
+  that another session wrote in the meantime does count. In Cursor, a note that `wong note
+  write` saves in another project does not, since wong cannot tell which session ran it.
+- A person is there. `claude -p`, the Agent SDK, `codex exec` and Cursor's background agents
+  are never asked. Cursor does not tell wong when its CLI runs without a person, so there it
+  may ask.
+
+It works in Claude Code and Codex. In Cursor it has been tried with the part of its CLI
+that runs the hooks, but not yet in a whole session. For this, the machine keeps when each
+session began and the paths of the files it edited, until 30 days after the session's last
+change, and a hash of what each note says, all in the brain's `.wong` folder, which never
+syncs. To turn it off on a machine, in `~/.config/wong/config.yaml` or the file in
+`WONG_CONFIG`:
+
+```yaml
+save:
+  ask: false
 ```
 
 ## Notes
@@ -560,7 +602,7 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong open` | Open the dashboard in a browser, signed in |
 | `wong tasks` | List the tasks that webhooks left |
 | `wong eval` | Measure whether the search finds the notes it should, for a file of cases |
-| `wong hook` | What the agents call when a session starts, with each message, around a tool and when it ends |
+| `wong hook` | What the agents call when a session starts, with each message, around a tool, at the end of a turn and when the session ends |
 | `wong mcp` | Serve the brain over MCP on stdio |
 | `wong obsidian export/import` | Move notes between the brain and an Obsidian vault |
 
