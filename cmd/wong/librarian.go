@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/17tayyy/wong/internal/librarian"
+	"github.com/17tayyy/wong/memory/check"
+)
+
+func newLibrarianCmd(brain *string) *cobra.Command {
+	var most int
+	var list, undo bool
+	var accept, discard []string
+	cmd := &cobra.Command{
+		Use:   "librarian",
+		Short: "Go over the new and changed notes with your own Claude: search keys, shelf maps, and proposals you decide",
+		Long: "Go over the new and changed notes with your own Claude Code, on this machine.\n\n" +
+			"It does by itself what does not change what a note says: it fills the keys the search\n" +
+			"reads, keeping those you wrote, and draws the map of subjects in each shelf's MEMORY.md.\n" +
+			"What would change it waits for you: notes that repeat each other to merge, notes wong\n" +
+			"check finds wrong to fix, and notes nobody wrote, verified or read in 120 days to\n" +
+			"archive. --proposals shows them, --accept and --discard settle them by their id.\n\n" +
+			"It runs claude -p, signed in as you have it, with no tools and no hooks, and sends it\n" +
+			"the notes it looks at: at most --max a pass, and none when nothing changed. Notes with\n" +
+			"visibility: local, with what looks like a secret or with orders to the agent are left out.\n\n" +
+			"--undo puts back what the last pass changed, and what you accepted since, but the notes\n" +
+			"that changed after. Agents: accept or discard a proposal only when the user says so.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			s, err := readSettings()
+			if err != nil {
+				return err
+			}
+			rules, err := noteRules()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			lib := &librarian.Librarian{Brain: *brain, Rules: rules, Max: s.Librarian.Max, Ask: librarian.Claude(s.Librarian.Model),
+				Say: func(what string) { fmt.Fprintln(out, what+"…") }}
+			if most > 0 {
+				lib.Max = most
+			}
+			switch {
+			case undo:
+				return undoLibrarian(out, lib)
+			case list:
+				return printProposals(out, lib)
+			case len(accept) > 0:
+				return settleProposals(out, "accepted", accept, lib.Accept)
+			case len(discard) > 0:
+				return settleProposals(out, "discarded", discard, lib.Discard)
+			}
+			lib.Check = func(ctx context.Context) ([]check.Finding, error) {
+				opts, err := checkOptions(ctx, *brain, cmd.ErrOrStderr())
+				if err != nil {
+					return nil, err
+				}
+				rep, err := check.Run(ctx, opts)
+				return rep.Findings, err
+			}
+			res, err := lib.Pass(cmd.Context())
+			printPass(out, res)
+			return err
+		},
+	}
+	cmd.Flags().IntVar(&most, "max", 0, fmt.Sprintf("look at no more than this many notes (default %d, or librarian.max in config.yaml)", librarian.DefaultMax))
+	cmd.Flags().BoolVar(&list, "proposals", false, "show the proposals that wait for you")
+	cmd.Flags().StringSliceVar(&accept, "accept", nil, "do what a proposal says, by its id (repeatable)")
+	cmd.Flags().StringSliceVar(&discard, "discard", nil, "drop a proposal, by its id (repeatable)")
+	cmd.Flags().BoolVar(&undo, "undo", false, "put back what the last pass changed, and what you accepted since")
+	cmd.MarkFlagsMutuallyExclusive("max", "proposals", "accept", "discard", "undo")
+	return cmd
+}
+
+func many(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+func printPass(out io.Writer, res librarian.Result) {
+	if res.Looked == 0 && len(res.Maps) == 0 && len(res.Proposed) == 0 {
+		fmt.Fprintln(out, "no note is new or changed since the last pass")
+	} else {
+		fmt.Fprintf(out, "looked at %s, and filled the keys of %d\n", many(res.Looked, "note"), len(res.Keys))
+	}
+	for _, rel := range res.Keys {
+		fmt.Fprintln(out, "  keys ", rel)
+	}
+	for _, folder := range res.Maps {
+		fmt.Fprintln(out, "  map  ", folder+"/MEMORY.md")
+	}
+	if res.Waiting > 0 {
+		fmt.Fprintf(out, "%s, %d of them new: wong librarian --proposals shows them\n", waiting(res.Waiting), len(res.Proposed))
+	}
+	if res.Left > 0 {
+		fmt.Fprintf(out, "%s left for the next pass\n", many(res.Left, "note"))
+	}
+	if res.MapsLeft > 0 {
+		fmt.Fprintf(out, "%s left for the next pass\n", many(res.MapsLeft, "map"))
+	}
+	if len(res.Keys)+len(res.Maps) > 0 {
+		fmt.Fprintln(out, "wong librarian --undo puts it back")
+	}
+}
+
+func waiting(n int) string {
+	if n == 1 {
+		return "1 proposal waits for you"
+	}
+	return fmt.Sprintf("%d proposals wait for you", n)
+}
+
+func undoLibrarian(out io.Writer, lib *librarian.Librarian) error {
+	res, err := lib.Undo()
+	if errors.Is(err, librarian.ErrNothing) {
+		fmt.Fprintln(out, err)
+		return nil
+	}
+	for _, rel := range res.Back {
+		fmt.Fprintln(out, "put back", rel)
+	}
+	for _, rel := range res.Left {
+		fmt.Fprintf(out, "left %s as it is: it changed since\n", rel)
+	}
+	return err
+}
+
+func settleProposals(out io.Writer, done string, ids []string, settle func(string) (librarian.Proposal, error)) error {
+	var errs []error
+	for _, id := range ids {
+		pr, err := settle(id)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Fprintf(out, "%s %s: %s\n", done, pr.ID, proposalTitle(pr))
+	}
+	return errors.Join(errs...)
+}
+
+func proposalTitle(pr librarian.Proposal) string {
+	if pr.Kind == librarian.Merge {
+		return fmt.Sprintf("merge %s into %s", pr.Other, pr.Note)
+	}
+	return pr.Kind + " " + pr.Note
+}
+
+func printProposals(out io.Writer, lib *librarian.Librarian) error {
+	proposals, err := lib.Proposals()
+	if err != nil {
+		return err
+	}
+	if len(proposals) == 0 {
+		fmt.Fprintln(out, "no proposal waits for you")
+		return nil
+	}
+	for _, pr := range proposals {
+		fmt.Fprintf(out, "%s  %s\n        %s\n", pr.ID, proposalTitle(pr), pr.Why)
+		if pr.Kind != librarian.Archive {
+			description, body := lib.Now(pr)
+			for _, line := range librarian.Diff(description+"\n\n"+strings.TrimSpace(body), pr.Description+"\n\n"+strings.TrimSpace(pr.Body)) {
+				fmt.Fprintln(out, "        "+line)
+			}
+		}
+		if pr.Kind == librarian.Merge {
+			fmt.Fprintf(out, "        and %s goes to the archive\n", pr.Other)
+		}
+		fmt.Fprintln(out)
+	}
+	fmt.Fprintf(out, "%s: wong librarian --accept <id>, or --discard <id>\n", waiting(len(proposals)))
+	return nil
+}
+
+// librarianNotice is the line a session starts with while proposals of the librarian wait for the user.
+func librarianNotice(brain string) string {
+	proposals, err := (&librarian.Librarian{Brain: brain}).Proposals()
+	if err != nil || len(proposals) == 0 {
+		return ""
+	}
+	verb, them := "wait", "them"
+	if len(proposals) == 1 {
+		verb, them = "waits", "it"
+	}
+	return fmt.Sprintf("wong librarian: %s for the notes of the brain %s for the user's decision. Tell the user that `wong librarian --proposals` shows %s; "+
+		"accept or discard one only when they say so.\n\n", many(len(proposals), "proposal"), verb, them)
+}

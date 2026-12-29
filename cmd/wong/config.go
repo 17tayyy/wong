@@ -25,6 +25,12 @@ type settings struct {
 	Save struct {
 		Ask *bool `yaml:"ask"`
 	} `yaml:"save"`
+	Librarian struct {
+		// Daily runs a pass, once a day, as a session of Claude Code starts.
+		Daily bool   `yaml:"daily"`
+		Model string `yaml:"model"`
+		Max   int    `yaml:"max"`
+	} `yaml:"librarian"`
 }
 
 // settingsPath is the file in WONG_CONFIG, or config.yaml in wong's configuration folder, "" on a machine without one.

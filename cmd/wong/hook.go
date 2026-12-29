@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/17tayyy/wong/internal/github"
+	"github.com/17tayyy/wong/internal/librarian"
 	"github.com/17tayyy/wong/internal/local"
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/hook"
@@ -34,6 +36,9 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			}
 			if !slices.Contains([]hook.Agent{hook.Claude, hook.Codex, hook.Cursor, hook.OpenCode}, hook.Agent(agent)) {
 				return fmt.Errorf("unknown agent %q: claude, codex, cursor or opencode", agent)
+			}
+			if os.Getenv(librarian.Running) != "" {
+				return nil
 			}
 			raw, err := io.ReadAll(cmd.InOrStdin())
 			if err != nil {
@@ -94,9 +99,15 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 			}
 			env.Server = remote.NewHookServer(client, *brain, home, local.Reads{Brain: *brain})
 			if args[0] == "session-start" {
+				env.Repo = func(context.Context, hook.Input) string { return librarianNotice(*brain) }
 				fmt.Fprint(cmd.OutOrStdout(), hook.SessionStart(cmd.Context(), in, env))
 				if saveAsk() != (hook.SaveAsk{}) {
 					hook.SessionBegan(in, env)
+				}
+				if s, err := readSettings(); err == nil && s.Librarian.Daily && env.Agent == hook.Claude && librarian.Due(*brain, time.Now()) {
+					if err := detach(nil, "librarian", "--brain", *brain); err != nil {
+						fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
+					}
 				}
 				return nil
 			}
