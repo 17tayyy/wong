@@ -837,6 +837,16 @@ func TestThisWeekLeavesTheRemindersOut(t *testing.T) {
 	}
 }
 
+func TestThisWeekLeavesTheLibrariansFilesOut(t *testing.T) {
+	store, b := signedIn(t)
+	if _, _, err := store.Apply("laptop", []remote.Upload{{Path: remote.LibrarianDir + "/ab12.json", Sha: remote.Sha([]byte("{}")), Content: []byte("{}")}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := b.get("/week"); !strings.Contains(body, `<p class="tally">3 changes to 3 notes from desktop: 3 new.</p>`) || strings.Contains(body, "ab12") {
+		t.Errorf("the week takes a file of the librarian for a note:\n%s", body)
+	}
+}
+
 func TestWeeklyEmailOnTheAccountPage(t *testing.T) {
 	folder, err := remote.OpenFolder(t.TempDir())
 	if err != nil {

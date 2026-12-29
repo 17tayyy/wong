@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/brain"
 	"github.com/17tayyy/wong/memory/product"
 )
@@ -23,10 +24,6 @@ const (
 	// lockLife is how old a lock is when the pass that left it must have died.
 	lockLife = 2 * time.Hour
 )
-
-// SharedDir is the folder of the brain where the librarian of each machine keeps, in a file of its own that syncs with
-// the notes, what it went over, so that the others do not go over it again nor take its keys for a person's.
-const SharedDir = "librarian"
 
 // shared is what the librarian of a machine went over: the notes, by path in the brain, and the maps, by shelf.
 type shared struct {
@@ -44,7 +41,7 @@ type drawn struct {
 type state struct {
 	shared `json:"-"`
 	others []shared
-	// Machine names this machine's file in SharedDir.
+	// Machine names this machine's file in remote.LibrarianDir.
 	Machine string `json:"machine"`
 	// Tried is when the last pass began, whether or not it ended well.
 	Tried     time.Time  `json:"tried"`
@@ -84,7 +81,7 @@ func loadState(dir string) (*state, error) {
 		}
 		st.Machine = hex.EncodeToString(id)
 	}
-	files, err := filepath.Glob(filepath.Join(dir, SharedDir, "*.json"))
+	files, err := filepath.Glob(filepath.Join(dir, remote.LibrarianDir, "*.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +183,7 @@ func (st *state) save(dir string) error {
 	return st.share(dir)
 }
 
-// share writes this machine's file of SharedDir, when what it went over changed.
+// share writes this machine's file of remote.LibrarianDir, when what it went over changed.
 func (st *state) share(dir string) error {
 	if len(st.Notes)+len(st.Maps) == 0 {
 		return nil
@@ -196,7 +193,7 @@ func (st *state) share(dir string) error {
 		return err
 	}
 	data = append(data, '\n')
-	path := filepath.Join(dir, SharedDir, st.Machine+".json")
+	path := filepath.Join(dir, remote.LibrarianDir, st.Machine+".json")
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
 		return nil
 	}

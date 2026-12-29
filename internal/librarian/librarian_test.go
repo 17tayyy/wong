@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/search"
@@ -591,7 +592,7 @@ func TestWhatSyncsNamesNoNoteKeptOnTheMachine(t *testing.T) {
 	put(t, dir, "projects/acme/stripe.md", text("stripe", "Payments go through Stripe", "", "Yes."), lately)
 	l := &Librarian{Brain: dir, Ask: (&fake{}).ask}
 	synced := func() string {
-		files, _ := filepath.Glob(filepath.Join(dir, SharedDir, "*"))
+		files, _ := filepath.Glob(filepath.Join(dir, remote.LibrarianDir, "*"))
 		if len(files) != 1 {
 			t.Fatalf("the machine keeps %q", files)
 		}

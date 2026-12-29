@@ -134,7 +134,7 @@ func many(n int, what string) string {
 }
 
 func printPass(out io.Writer, res librarian.Result) {
-	if res.Looked == 0 && len(res.Maps) == 0 && len(res.Proposed) == 0 && len(res.Skipped) == 0 {
+	if res.Looked == 0 && len(res.Keys) == 0 && len(res.Skipped) == 0 {
 		fmt.Fprintln(out, "no note is new or changed since the last pass")
 	} else {
 		fmt.Fprintf(out, "looked at %s, and filled the keys of %d\n", many(res.Looked, "note"), len(res.Keys))

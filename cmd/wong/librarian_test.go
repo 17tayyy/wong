@@ -375,7 +375,9 @@ func TestWithNoServerANoteThatWasReadIsNotForTheArchive(t *testing.T) {
 		t.Fatalf("the session that ended did not start the count: %v", err)
 	}
 	os.WriteFile(since, []byte(`{"since":"`+time.Now().AddDate(0, 0, -130).Format(time.RFC3339)+`"}`), 0o600)
-	mustRun(t, "librarian")
+	if out := mustRun(t, "librarian"); !strings.Contains(out, "no note is new or changed") || !strings.Contains(out, " new: wong librarian --proposals shows them") {
+		t.Errorf("a pass that only proposes says\n%s", out)
+	}
 	if out := mustRun(t, "librarian", "--proposals"); !strings.Contains(out, "archive projects/acme/quiet.md") || strings.Contains(out, "orca") ||
 		!strings.Contains(out, "no session on this machine has read it since") {
 		t.Errorf("the proposals are\n%s", out)
