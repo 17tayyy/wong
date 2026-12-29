@@ -99,7 +99,7 @@ Answer: {"topics":[{"name":"...","summary":"...","notes":[<id>,...]}]}, the subj
 
 const mergePrompt = dataRule + `TASK merge. The input has two notes that look alike. Say whether they repeat each other: the same subject, so that one note would serve better than two. Two notes on different sides of a subject, or that contradict each other, are not the same. If they repeat each other, write the one note: every fact, reason, date, path and [[link]] either of them holds, once, in the language and voice of the note to keep, adding nothing of your own.
 
-Answer: {"same":false}, or {"same":true,"keep":<id of the note to keep>,"why":"<one line for the user>","description":"<one line: what the note says>","body":"<markdown>"}`
+Answer: {"same":false}, or {"same":true,"keep":<id of the note to keep>,"why":"<one line for the user, who knows the notes by their names and not by these ids>","description":"<one line: what the note says>","body":"<markdown>"}`
 
 const fixPrompt = dataRule + `TASK fix. The input has a note and what a check found in it: where the world moved since it was written. Correct only what the findings contradict, with only what they say: turn finished work into what happened, take out or mark as gone what was deleted, drop a [[link]] to a note that does not exist and keep its words. Keep everything else, its language and its voice as they are. If the findings do not say enough to correct the note, do not guess.
 
