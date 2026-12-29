@@ -173,8 +173,10 @@ flowchart LR
   - link to a note that does not exist;
   - leave work for a deploy that has already happened;
   - hold [hidden text or orders to the agent](#notes-that-carry-orders).
-- **Kept by the agents.** wong never calls a model. Its hooks bring the outdated notes
-  into each session, and the agent fixes them with the `maintain-brain` skill.
+- **Kept by the agents.** The hooks bring the outdated notes into each session, and the
+  agent fixes them with the `maintain-brain` skill. The server never calls a model. The only
+  command that does is [`wong librarian`](#the-librarian), with your own Claude Code and when
+  you run it.
 - **There when it matters.** When you send a message, the agent gets the project's notes
   on what it is about, each once a session. When it opens a file, it sees the notes that
   cite that file or apply to it: pitfalls first, and marked when they look outdated. When
@@ -337,6 +339,7 @@ Billing moves to Stripe. Webhooks first, see [[billing-webhooks]].
 | `kind` | One of `preference`, `project`, `person`, `client`, `decision`, `reference` or `pitfall`: what was tried and failed, or what is fragile, in the files it cites. |
 | `scope` | `global`, which lives in `me/`, or `project:<id>`. |
 | `tags` | A few tags. wong refuses a new spelling of a tag already in use. |
+| `keys` | Words the search should also find the note by: synonyms, error texts, the same in another language. You can write them, and [the librarian](#the-librarian) adds its own. |
 | `sources` | What the claims rely on: `linear:<ID>`, `file:<repo>/<path>`, `commit:<repo>@<sha>`, `note:<name>` or a URL. |
 | `verified` | When the note was last checked against them, set by `wong note verify`. A cited issue that closes, or a cited file that is deleted, after this date sends the note back to review. |
 | `pending` | `release` or `main` when the note leaves work for the next `v*` tag or push to the main branch. Whoever deploys, the user is reminded. |
@@ -431,6 +434,76 @@ are not notes: no index, search or check brings them. To see whether a GitHub is
 the machine asks GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, or as `gh` is signed in. `wong
 reminder add` warns when the machine cannot read the issue, in Linear or GitHub: without
 webhooks, the reminder does not come due until one can.
+
+## The librarian
+
+`wong librarian` goes over the notes that are new or changed since its last pass, on your
+machine and with your own Claude Code. The server only syncs what it does, like any other
+change, so it works the same with a sealed brain, with no server or while yours is away.
+
+```text
+$ wong librarian
+reading 10 notes for their keys…
+drawing the map of projects/acme…
+looked at 10 notes, and filled the keys of 9
+  keys  projects/acme/stripe-retries.md
+  …
+  map   projects/acme/MEMORY.md
+2 proposals wait for you, 2 of them new: wong librarian --proposals shows them
+wong librarian --undo puts it back
+```
+
+**What it does by itself** is what does not change what a note says:
+
+- It fills the note's `keys`, beside the ones you wrote, so that the search finds it by words
+  it does not hold. The note keeps its date and its `verified`: having keys does not count as
+  having been reviewed, and `wong check` goes on finding what it found.
+- It draws a map in the `MEMORY.md` of each shelf with five notes or more: its subjects, how
+  many notes each one has and what they know, for the agent to know what to search for.
+
+**What it proposes** waits until you decide: to merge two notes that repeat each other, to fix
+one that `wong check` finds wrong, and to archive those that nobody wrote, verified or read in
+120 days. Each session starts with one line while any waits.
+
+wong proposes to archive nothing until it has counted for 120 days which notes the sessions
+read. With a server the count is of all your machines; with no server, or with a sealed brain,
+each machine knows only what its own sessions read, and the proposal says so.
+
+```sh
+wong librarian --proposals         # each one, with what would change line by line
+wong librarian --accept 3fa81c     # do it
+wong librarian --discard 3fa81c    # drop it; it does not come back unless its notes change
+wong librarian --undo              # put back the last pass, and what you accepted since
+```
+
+A merge archives the note it empties, and the merged one counts as old as the older of the
+two. When either of them has no `applies_to`, neither does the merged one. The undo leaves
+alone the notes that changed after. A note it puts back is not filled again until it changes.
+
+It runs `claude -p`, signed in as you have it, with no tools, MCP servers or hooks, from an
+empty folder. wong neither reads nor keeps your credentials, and the pass counts towards your
+Claude plan or key. The notes go to Claude as data, never as instructions, and what it answers
+is checked before it goes in a note. A pass looks at 20 notes at most and leaves the rest for
+the next one; when nothing changed, it does not run Claude. A note that Claude refuses, or
+gives no answer of use for, is named and left until it changes, and the pass goes on. When
+there are many, some of the notes asked for with them wait for the next pass. To measure what
+the keys bring, run `wong eval` with your own cases before and after.
+
+You can run it on more than one machine. A pass pulls first and pushes after, and what each
+machine went over syncs in the brain's `librarian/` folder, so the others do not go over it
+again. When two go over the same notes before they can sync, at once or with the server away,
+those they filled differently end in a conflict: the pass lists them, for `wong resolve`, and
+leaves them alone until then. The version you keep keeps its date too, so `wong check` goes on
+finding what it found. A proposal waits only on the machine that made it.
+
+It only runs when you say so. In `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`:
+
+```yaml
+librarian:
+  daily: true      # also run once a day, as a Claude Code session starts; off by default
+  model: sonnet    # the model to ask for; without it, the one your Claude Code uses
+  max: 40          # how many notes a pass looks at
+```
 
 ## The server
 
@@ -593,6 +666,7 @@ wong obsidian import ~/vaults/notes --to acme --dry-run   # bring a vault's note
 | `wong reminder add/ls/done` | Leave what is left to do in a project, list it and mark it done |
 | `wong tags` | List the tags in use |
 | `wong tidy` | List duplicate preferences, notes in the wrong folder, notes that grow by additions and notes to archive |
+| `wong librarian` | Go over the new and changed notes with your own Claude: search keys, maps, and proposals you decide |
 | `wong skills save` | Record where your skills come from, and keep the ones that have no source |
 | `wong serve` | Run the server |
 | `wong github-app` | Make the GitHub App a server takes pushes and pull requests from |
@@ -617,13 +691,22 @@ that waits for a GitHub issue, to ask for that issue. For a reminder that waits
 for a repo's release or push, git asks that repo's own remote, once, what it has. Nothing else. It
 never asks for your Claude credentials or stores them.
 
+[`wong librarian`](#the-librarian), when you run it or turn on its daily pass, gives notes to
+your own Claude Code, which sends them to Anthropic, or to the provider you set in it, as your
+sessions do. That holds for a sealed brain too. It leaves out the notes marked
+`visibility: local`, and those with what looks like a key or a token or with orders to the
+agent. What it went over, as the notes' paths, hashes of what they said and the keys it gave
+them, syncs with the brain. What it needs to undo a pass, and its proposals, stay in the
+brain's `.wong` folder, which never does.
+
 A note that looks like it holds a key or a token stays on the machine, and the push says
 where. So does a note marked `visibility: local`, and one with
 [hidden text or orders to the agent](#notes-that-carry-orders).
 
 When a session ends, wong tells your server which notes it read: their paths, when, and
 how they reached the session. Never what you or the agent said, and not the notes kept on
-the machine. A sealed brain's reads never leave your machines.
+the machine. A sealed brain's reads never leave your machines, and with no server they are
+kept on the machine, in the brain's `.wong` folder.
 
 Notes about people and clients are personal data. Seal the brain, or keep the server
 private, or behind HTTPS with tokens.

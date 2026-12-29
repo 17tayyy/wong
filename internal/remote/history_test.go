@@ -176,6 +176,7 @@ func TestWeekCountsWhatChangedWithoutReadingIt(t *testing.T) {
 	applyAs(t, store, "laptop", "me/old.md", Sha([]byte("old, edited")), "old, edited twice")
 	applyAs(t, store, "desktop", "me/new.md", "", "new")
 	applyAs(t, store, "desktop", "me/gone.md", Sha([]byte("gone")), "")
+	applyAs(t, store, "server room", LibrarianDir+"/ab12.json", "", "{}")
 
 	w, err := store.Week(time.Now().AddDate(0, 0, -7))
 	if err != nil {

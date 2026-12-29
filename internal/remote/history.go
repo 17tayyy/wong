@@ -262,17 +262,24 @@ type Week struct {
 	Fixed    int       `json:"fixed"`
 }
 
-// Week counts what changed in the brain since a time, leaving out the reminders, which are no notes; those of a sealed
-// brain count, since the server cannot tell them apart.
+// LibrarianDir is the folder of the brain where the librarian of each machine keeps, in a file of its own that syncs with
+// the notes, what it went over, so that the others do not go over it again nor take its keys for a person's.
+const LibrarianDir = "librarian"
+
+// ofNotes leaves out of a query on the history the files that are no notes.
+const ofNotes = "path NOT LIKE '" + reminder.Dir + "/%' AND path NOT LIKE '" + LibrarianDir + "/%'"
+
+// Week counts what changed in the brain since a time, leaving out the reminders and the librarian's files, which are no
+// notes; those of a sealed brain count, since the server cannot tell them apart.
 func (s *Store) Week(since time.Time) (Week, error) {
 	w := Week{Since: since.UTC(), Machines: []string{}}
-	at, not := since.UTC().Format(time.RFC3339), reminder.Dir+"/%"
-	err := s.db.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT path) FROM history WHERE created_at >= ? AND path NOT LIKE ?`, at, not).Scan(&w.Changes, &w.Files)
+	at := since.UTC().Format(time.RFC3339)
+	err := s.db.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT path) FROM history WHERE created_at >= ? AND `+ofNotes, at).Scan(&w.Changes, &w.Files)
 	if err == nil {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT path FROM history WHERE path NOT LIKE ? GROUP BY path HAVING MIN(created_at) >= ?)`, not, at).Scan(&w.Added)
+		err = s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT path FROM history WHERE `+ofNotes+` GROUP BY path HAVING MIN(created_at) >= ?)`, at).Scan(&w.Added)
 	}
 	if err == nil {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE deleted = 1 AND seq IN (SELECT seq FROM history WHERE created_at >= ? AND path NOT LIKE ?)`, at, not).Scan(&w.Removed)
+		err = s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE deleted = 1 AND seq IN (SELECT seq FROM history WHERE created_at >= ? AND `+ofNotes+`)`, at).Scan(&w.Removed)
 	}
 	if err == nil {
 		err = s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE closed_at >= ?`, at).Scan(&w.Fixed)
@@ -280,7 +287,7 @@ func (s *Store) Week(since time.Time) (Week, error) {
 	if err != nil {
 		return w, err
 	}
-	rows, err := s.db.Query(`SELECT DISTINCT machine FROM history WHERE created_at >= ? AND path NOT LIKE ? ORDER BY machine`, at, not)
+	rows, err := s.db.Query(`SELECT DISTINCT machine FROM history WHERE created_at >= ? AND `+ofNotes+` ORDER BY machine`, at)
 	if err != nil {
 		return w, err
 	}

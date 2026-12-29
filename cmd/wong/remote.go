@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -672,6 +674,11 @@ func syncBrain(cmd *cobra.Command, client *remote.Client, brain string, pull, pu
 			}
 		}
 	}
+	return printConflicts(out, brain)
+}
+
+// printConflicts lists the files of the brain that wait for wong resolve, if any.
+func printConflicts(out io.Writer, brain string) error {
 	st, err := remote.LoadState(brain)
 	if err != nil {
 		return err
@@ -682,7 +689,7 @@ func syncBrain(cmd *cobra.Command, client *remote.Client, brain string, pull, pu
 			what = "1 file changed"
 		}
 		fmt.Fprintf(out, "%s both here and on the server; compare with %s and run wong resolve:\n", what, filepath.Join(brain, ".wong", "conflicts"))
-		for path := range st.Conflicts {
+		for _, path := range slices.Sorted(maps.Keys(st.Conflicts)) {
 			fmt.Fprintln(out, "  ", path)
 		}
 	}

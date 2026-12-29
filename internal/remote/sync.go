@@ -18,6 +18,7 @@ import (
 	"github.com/17tayyy/wong/memory"
 	"github.com/17tayyy/wong/memory/note"
 	"github.com/17tayyy/wong/memory/reminder"
+	"github.com/17tayyy/wong/memory/search"
 	"github.com/17tayyy/wong/memory/secrets"
 )
 
@@ -285,7 +286,8 @@ func pushOnce(ctx context.Context, c *Client, brain string) (res Result, merged 
 	return res, merged, st.saveAt(brain, c.statePath())
 }
 
-// Resolve ends a conflict keeping this machine's version (pushed next time) or the server's.
+// Resolve ends a conflict keeping this machine's version (pushed next time) or the server's, each with the date it was
+// written on: choosing one says nothing of whether it still holds.
 func Resolve(brain, path string, keepLocal bool) error {
 	st, err := LoadState(brain)
 	if err != nil {
@@ -307,7 +309,11 @@ func Resolve(brain, path string, keepLocal bool) error {
 			if err != nil {
 				return err
 			}
-			if err := writeFile(target, data, ""); err != nil {
+			info, err := os.Stat(copyPath)
+			if err != nil {
+				return err
+			}
+			if err := replace(brain, path, data, info.ModTime().UTC().Format(time.RFC3339Nano)); err != nil {
 				return err
 			}
 		}
@@ -482,7 +488,16 @@ func apply(brain string, ch Change) error {
 		}
 		return nil
 	}
-	return writeFile(target, ch.Content, ch.Modified)
+	return replace(brain, ch.Path, ch.Content, ch.Modified)
+}
+
+// replace writes a version of a file of the brain with its date. The search tells a file that changed by its size and
+// date, which two versions can share, so its cache goes.
+func replace(brain, path string, data []byte, modified string) error {
+	if err := writeFile(filepath.Join(brain, path), data, modified); err != nil {
+		return err
+	}
+	return os.RemoveAll(search.CacheDir(brain))
 }
 
 func writeFile(path string, data []byte, modified string) error {

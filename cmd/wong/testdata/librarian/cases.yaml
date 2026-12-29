@@ -1,0 +1,19 @@
+# Cases on the invented brain in memory/testdata/eval, asked in words its notes do not say.
+shelf: demo
+cases:
+  - text: infinite scroll shows duplicated items
+    want: [api-paginacion]
+  - text: should we move to Elasticsearch?
+    want: [busqueda-de-productos]
+  - text: GitHub Actions is slow installing node_modules
+    want: [ci-cache-de-pnpm]
+  - text: "OperationalError: remaining connection slots are reserved"
+    want: [db-pool-agotado]
+  - text: ship a hotfix before the weekend
+    want: [deploy-viernes]
+  - text: the customer got the same receipt twice
+    want: [emails-transaccionales]
+  - text: are we storing PII? GDPR audit
+    want: [logs-sin-datos-personales]
+  - text: how do we apply schema changes
+    want: [migraciones-a-mano]

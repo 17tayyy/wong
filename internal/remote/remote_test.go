@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/17tayyy/wong/memory"
+	"github.com/17tayyy/wong/memory/search"
 )
 
 type machine struct {
@@ -163,6 +166,12 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 
 		write(t, filepath.Join(desktop.brain, note), "desktop version\n")
 		write(t, filepath.Join(laptop.brain, note), "laptop version\n")
+		dates := map[string]time.Time{desktop.brain: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC), laptop.brain: time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)}
+		for brain, when := range dates {
+			if err := os.Chtimes(filepath.Join(brain, note), when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
 		push(t, desktop)
 
 		if got := push(t, laptop).Conflicts; !slices.Equal(got, []string{note}) {
@@ -186,13 +195,16 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 		}
 		push(t, laptop)
 		pull(t, desktop)
-		want := "laptop version\n"
+		want, when := "laptop version\n", dates[laptop.brain]
 		if !keepLocal {
-			want = "desktop version\n"
+			want, when = "desktop version\n", dates[desktop.brain]
 		}
 		for _, m := range []machine{laptop, desktop} {
 			if got := read(t, filepath.Join(m.brain, note)); got != want {
 				t.Errorf("keepLocal=%v: %s has %q, want %q", keepLocal, m.brain, got, want)
+			}
+			if info, err := os.Stat(filepath.Join(m.brain, note)); err != nil || !info.ModTime().Equal(when) {
+				t.Errorf("keepLocal=%v: in %s the note is dated %v, not %s", keepLocal, m.brain, info.ModTime(), when)
 			}
 		}
 		if _, err := os.Stat(filepath.Join(laptop.brain, ".wong/conflicts", note)); !os.IsNotExist(err) {
@@ -201,6 +213,60 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 		if err := Resolve(laptop.brain, note, true); err == nil {
 			t.Error("Resolve() of a note with no conflict succeeded")
 		}
+	}
+}
+
+func TestAVersionOfTheSameSizeAndDateReachesTheSearch(t *testing.T) {
+	_, _, desktop, laptop := setup(t)
+	const rel = "projects/acme/invoices.md"
+	keyed := func(m machine, key string) {
+		t.Helper()
+		path := filepath.Join(m.brain, rel)
+		write(t, path, "---\nname: invoices\ndescription: Where they come from\nkind: reference\nscope: project:acme\nkeys: ["+key+"]\n---\nText.\n")
+		when := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+		if err := os.Chtimes(path, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finds := func(key string) bool {
+		t.Helper()
+		ranked, err := memory.RankFolder(laptop.brain, "projects/acme", search.Query{Text: key})
+		if err != nil || len(ranked) != 1 {
+			t.Fatalf("RankFolder: %v, %v", ranked, err)
+		}
+		return ranked[0].Score > 0
+	}
+	keyed(desktop, "paid")
+	push(t, desktop)
+	pull(t, laptop)
+	if !finds("paid") {
+		t.Fatal("the search does not find the note by its key")
+	}
+
+	keyed(desktop, "bill")
+	push(t, desktop)
+	pull(t, laptop)
+	if !finds("bill") || finds("paid") {
+		t.Error("after a pull the search goes by the keys the note had")
+	}
+
+	keyed(desktop, "debt")
+	push(t, desktop)
+	keyed(laptop, "fact")
+	if err := os.RemoveAll(search.CacheDir(laptop.brain)); err != nil {
+		t.Fatal(err)
+	}
+	if !finds("fact") {
+		t.Fatal("the search does not find the note by the laptop's key")
+	}
+	if got := push(t, laptop).Conflicts; !slices.Equal(got, []string{rel}) {
+		t.Fatalf("conflicts = %v", got)
+	}
+	if err := Resolve(laptop.brain, rel, false); err != nil {
+		t.Fatal(err)
+	}
+	if !finds("debt") || finds("fact") {
+		t.Error("once the conflict ends with the server's version the search goes by the keys of the other")
 	}
 }
 

@@ -809,7 +809,7 @@ func (d *Dashboard) week(w http.ResponseWriter, r *http.Request, machine string)
 			return
 		}
 		for _, c := range changes {
-			if _, isReminder := reminder.IDOf(c.Path); isReminder || c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
+			if _, isReminder := reminder.IDOf(c.Path); isReminder || strings.HasPrefix(c.Path, remote.LibrarianDir+"/") || c.When.Before(v.Since) || path.Base(c.Path) == "MEMORY.md" {
 				continue
 			}
 			i, ok := byPath[c.Path]
