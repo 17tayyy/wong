@@ -16,7 +16,6 @@ import (
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/graph"
 	"github.com/17tayyy/wong/memory/note"
-	"github.com/17tayyy/wong/memory/search"
 	"github.com/17tayyy/wong/memory/secrets"
 )
 
@@ -63,11 +62,11 @@ func (p *pass) propose(pr Proposal, items ...item) {
 }
 
 // holds says whether a proposal still stands: its notes are there and say what they said, and one to archive is still
-// a note nobody touched.
+// a note nobody touched or read.
 func (l *Librarian) holds(pr Proposal) bool {
 	for rel, said := range pr.Says {
 		it, ok := l.load(rel)
-		if !ok || says(it.note) != said || pr.Kind == Archive && !untouched(it) {
+		if !ok || says(it.note) != said || pr.Kind == Archive && !(untouched(it) && l.unread()(rel)) {
 			return false
 		}
 	}
@@ -112,7 +111,7 @@ func (p *pass) proposeFix(ctx context.Context, it item, found []check.Finding, w
 		Why, Description, Body string
 	}
 	if err := p.ask(ctx, fixPrompt, in, &out); err != nil {
-		return err
+		return p.skip(it.path, err)
 	}
 	out.Description, out.Body = oneLine(out.Description, 1000), asBody(out.Body)
 	out.Description = cmp.Or(out.Description, it.note.Description)
@@ -174,7 +173,7 @@ func (p *pass) proposeMerge(ctx context.Context, g *graph.Graph, a, b item) erro
 		Why, Description, Body string
 	}
 	if err := p.ask(ctx, mergePrompt, notesIn{[]noteIn{asInput(1, a.note, wholeBody), asInput(2, b.note, wholeBody)}}, &out); err != nil {
-		return err
+		return p.skip(a.path+" and "+b.path, err)
 	}
 	keep, other := a, b
 	if out.Keep == 2 {
@@ -197,13 +196,18 @@ func untouched(it item) bool {
 	return kind != note.Preference && it.note.Pending == "" && check.Since(it.note, it.when).Before(time.Now().AddDate(0, 0, -idleDays))
 }
 
-// idle proposes to archive the notes nobody wrote, verified or read for long, the oldest first. It asks nothing of Claude.
+// idle proposes to archive the notes nobody wrote, verified or read for long, the oldest first, once the reads are counted
+// for as long. It asks nothing of Claude.
 func (p *pass) idle(folders []string, byFolder map[string][]item) {
-	useful, read := search.LoadUtilities(p.Brain).Notes, p.readHere()
+	unread, reads := p.unread(), p.counted()
+	who := "no session"
+	if reads.Where == "" {
+		who += " on this machine"
+	}
 	var old []item
 	for _, folder := range folders {
 		for _, it := range byFolder[folder] {
-			if untouched(it) && useful[it.path] <= 0 && !read[it.path] && !p.taken(it.path) {
+			if untouched(it) && unread(it.path) && !p.taken(it.path) {
 				old = append(old, it)
 			}
 		}
@@ -213,8 +217,8 @@ func (p *pass) idle(folders []string, byFolder map[string][]item) {
 		if n := len(slices.DeleteFunc(slices.Clone(p.st.Proposals), func(o Proposal) bool { return o.Kind != Archive })); n >= archiveMost {
 			return
 		}
-		p.propose(Proposal{Kind: Archive, Note: it.path, Why: fmt.Sprintf("nobody wrote or verified it since %s, and wong knows of no session that has read it lately",
-			check.Since(it.note, it.when).Format(time.DateOnly))}, it)
+		p.propose(Proposal{Kind: Archive, Note: it.path, Why: fmt.Sprintf("nobody wrote or verified it since %s, and %s has read it since %s, when wong began to count",
+			check.Since(it.note, it.when).Format(time.DateOnly), who, reads.Since.Local().Format(time.DateOnly))}, it)
 	}
 }
 
@@ -227,12 +231,28 @@ func (l *Librarian) Proposals() ([]Proposal, error) {
 	return slices.DeleteFunc(st.Proposals, func(pr Proposal) bool { return !l.holds(pr) }), nil
 }
 
-// Now is what the note a proposal changes says today: its description and its body.
-func (l *Librarian) Now(pr Proposal) (description, body string) {
-	if it, ok := l.load(pr.Note); ok {
-		return it.note.Description, it.note.Body
+// Preview is the note a proposal changes as it is and as accepting it leaves it, the same for one to archive.
+func (l *Librarian) Preview(pr Proposal) (now, then *note.Note, err error) {
+	st, err := loadState(l.Brain)
+	if err != nil {
+		return nil, nil, err
 	}
-	return "", ""
+	it, ok := l.load(pr.Note)
+	if !ok {
+		return nil, nil, fmt.Errorf("%s is no longer there to change", pr.Note)
+	}
+	now, then = it.note, it.note
+	switch pr.Kind {
+	case Fix:
+		then, _ = fixed(pr, it)
+	case Merge:
+		other, ok := l.load(pr.Other)
+		if !ok {
+			return nil, nil, fmt.Errorf("%s is no longer there to merge", pr.Other)
+		}
+		then, _, _ = merged(st, pr, it, other)
+	}
+	return now, then, nil
 }
 
 func (st *state) find(id string) (Proposal, error) {
@@ -296,31 +316,39 @@ func (l *Librarian) settle(id string, do func(*pass, Proposal) error) (Proposal,
 	return pr, st.save(l.Brain)
 }
 
-func (p *pass) fix(pr Proposal) error {
-	it, _ := p.load(pr.Note)
-	n, when := it.note, it.when
+// fixed is the note a fix leaves, and its date.
+func fixed(pr Proposal, it item) (*note.Note, time.Time) {
+	n, when := *it.note, it.when
 	n.Description, n.Body = pr.Description, pr.Body
 	// A fix that answers all the check found starts the note's date again; its verified date goes, since nobody checked
 	// the rest of the note. Any other keeps both, so that the check goes on telling what is left.
 	if pr.Settles {
 		n.Verified, when = time.Time{}, time.Now()
 	}
+	return &n, when
+}
+
+func (p *pass) fix(pr Proposal) error {
+	it, _ := p.load(pr.Note)
+	n, when := fixed(pr, it)
 	return p.rewrite(pr, it, n, when, p.st.Notes[it.path].Keys)
 }
 
-// merge writes the note to keep with what both had, as old as the oldest of them, and archives the other.
-func (p *pass) merge(pr Proposal) error {
-	it, _ := p.load(pr.Note)
-	other, _ := p.load(pr.Other)
-	if err := p.canArchive(pr.Other); err != nil {
-		return err
-	}
-	n, o, when := it.note, other.note, it.when
+// merged is the note a merge leaves, with what both had, its date, that of the oldest of them, and the keys in it that
+// are the librarian's.
+func merged(st *state, pr Proposal, it, other item) (*note.Note, time.Time, []string) {
+	n, o, when := *it.note, other.note, it.when
 	n.Description, n.Body = pr.Description, pr.Body
 	n.Tags, n.Sources = union(n.Tags, o.Tags), union(n.Sources, o.Sources)
-	n.AppliesTo, n.Supersedes = union(n.AppliesTo, o.AppliesTo), union(n.Supersedes, o.Supersedes)
+	n.Supersedes = union(n.Supersedes, o.Supersedes)
+	// A note with no applies_to holds everywhere, and so does what it says once merged.
+	if len(n.AppliesTo) == 0 || len(o.AppliesTo) == 0 {
+		n.AppliesTo = nil
+	} else {
+		n.AppliesTo = union(n.AppliesTo, o.AppliesTo)
+	}
 	// The keys that were the librarian's in either note still are, unless a person wrote them in the other.
-	mine, others := p.st.Notes[pr.Note].Keys, p.st.Notes[pr.Other].Keys
+	mine, others := st.keysOf(pr.Note), st.keysOf(pr.Other)
 	written := union(without(n.Keys, mine), without(o.Keys, others))
 	mine = without(union(mine, others), written)
 	n.Keys = union(written, mine)
@@ -333,6 +361,17 @@ func (p *pass) merge(pr Proposal) error {
 	} else if o.Verified.Before(n.Verified) {
 		n.Verified = o.Verified
 	}
+	return &n, when, mine
+}
+
+// merge writes the note to keep as merged leaves it and archives the other.
+func (p *pass) merge(pr Proposal) error {
+	it, _ := p.load(pr.Note)
+	other, _ := p.load(pr.Other)
+	if err := p.canArchive(pr.Other); err != nil {
+		return err
+	}
+	n, when, mine := merged(p.st, pr, it, other)
 	if err := p.rewrite(pr, it, n, when, mine); err != nil {
 		return err
 	}

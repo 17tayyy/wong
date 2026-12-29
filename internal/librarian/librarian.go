@@ -1,6 +1,7 @@
 // Package librarian goes over the notes of the brain on this machine with the user's own Claude: it fills the keys the
 // search reads and draws the map of each shelf by itself, and proposes, for the user to decide, the notes to merge, to
-// fix and to archive. What it knows stays in the brain's own state folder, which never syncs.
+// fix and to archive. What it went over syncs with the notes, for the librarians of the user's other machines; the
+// proposals and what it takes to undo a pass stay in the brain's own state folder, which never does.
 package librarian
 
 import (
@@ -9,7 +10,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -46,6 +46,8 @@ const (
 	mapNotes    = 5
 	mapsPerPass = 5
 	mapBytes    = 1500
+	// splits is how many times a pass asks again by halves for the keys of notes that got no answer of use together.
+	splits      = 6
 	idleDays    = 120
 	archiveMost = 10
 )
@@ -70,9 +72,14 @@ type Result struct {
 	// Keys are the notes whose keys it filled, and Maps the shelves whose map it drew.
 	Keys, Maps []string
 	Proposed   []Proposal
+	// Skipped is what Claude gave no answer of use for, which is left until it changes.
+	Skipped []Skip
 	// Waiting counts every proposal that waits for the user.
 	Waiting int
 }
+
+// Skip is a note, two to compare or a map, and why it was left.
+type Skip struct{ What, Why string }
 
 // item is a note of a shelf as the pass reads it.
 type item struct {
@@ -177,6 +184,17 @@ type pass struct {
 	changed bool
 	// compared are the pairs of notes the pass asked about.
 	compared map[string]bool
+	// split and drawn count the batches of keys asked again by halves and the maps asked for.
+	split, drawn int
+}
+
+// skip leaves what Claude gave no answer of use for, and returns any other error.
+func (p *pass) skip(what string, err error) error {
+	if !errors.Is(err, ErrAnswer) {
+		return err
+	}
+	p.res.Skipped = append(p.res.Skipped, Skip{what, err.Error()})
+	return nil
 }
 
 // Pass looks at the notes that are new or changed since the last one, up to Max. It asks nothing of Claude when there
@@ -208,7 +226,8 @@ func (p *pass) run(ctx context.Context) error {
 		return err
 	}
 	for rel := range p.st.Notes {
-		if !all[rel] {
+		data, err := os.ReadFile(p.file(rel))
+		if kept, _ := note.KeptLocal(data); !all[rel] || err == nil && kept {
 			delete(p.st.Notes, rel)
 		}
 	}
@@ -219,19 +238,28 @@ func (p *pass) run(ctx context.Context) error {
 	var due []item
 	for _, folder := range folders {
 		for _, it := range byFolder[folder] {
-			seen, ok := p.st.Notes[it.path]
-			if !ok || seen.Says != says(it.note) || len(findings[it.path]) > 0 && seen.Findings != sumOf(findings[it.path]) {
+			if says := says(it.note); !p.st.read(it.path, says) || !p.st.answered(it.path, says, sumOf(findings[it.path])) {
 				due = append(due, it)
 			}
 		}
 	}
-	slices.SortStableFunc(due, func(a, b item) int { return b.when.Compare(a.when) })
+	last := func(it item) int {
+		if slices.Contains(p.st.Failed, it.path) {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(due, func(a, b item) int { return cmp.Or(last(a)-last(b), b.when.Compare(a.when)) })
+	p.st.Failed = nil
 	if most := cmp.Or(p.Max, DefaultMax); len(due) > most {
 		p.res.Left = len(due) - most
 		due = due[:most]
 	}
 	for batch := range slices.Chunk(due, batchNotes) {
 		if err := p.look(ctx, batch, findings, whole); err != nil {
+			for _, it := range batch {
+				p.st.Failed = append(p.st.Failed, it.path)
+			}
 			return err
 		}
 	}
@@ -246,7 +274,7 @@ func (p *pass) run(ctx context.Context) error {
 
 // look goes over some notes, and keeps that it did once it is through with them.
 func (p *pass) look(ctx context.Context, batch []item, findings map[string][]check.Finding, whole map[string]bool) error {
-	unread := slices.DeleteFunc(slices.Clone(batch), func(it item) bool { return p.st.Notes[it.path].Says == says(it.note) })
+	unread := slices.DeleteFunc(slices.Clone(batch), func(it item) bool { return p.st.read(it.path, says(it.note)) })
 	if err := p.fillKeys(ctx, unread); err != nil {
 		return err
 	}
@@ -262,7 +290,7 @@ func (p *pass) look(ctx context.Context, batch []item, findings map[string][]che
 	}
 	for _, it := range batch {
 		seen := p.st.Notes[it.path]
-		seen.Says, seen.Findings = says(it.note), sumOf(findings[it.path])
+		seen.Says, seen.Findings, seen.Turn = says(it.note), sumOf(findings[it.path]), p.st.turn(it.path)+1
 		p.st.Notes[it.path] = seen
 		p.res.Looked++
 	}
@@ -334,10 +362,16 @@ func (p *pass) fillKeys(ctx context.Context, items []item) error {
 		return nil
 	}
 	p.say("reading %s for their keys", count(len(items), "note"))
+	return p.askKeys(ctx, items)
+}
+
+// askKeys fills the keys of some notes, asking for each half when the answer for all is of no use, so that one note does
+// not leave the others without theirs.
+func (p *pass) askKeys(ctx context.Context, items []item) error {
 	var in notesIn
 	for i, it := range items {
 		n := asInput(i+1, it.note, keysBody)
-		n.Keys = it.note.Keys
+		n.Keys = without(it.note.Keys, p.st.keysOf(it.path))
 		in.Notes = append(in.Notes, n)
 	}
 	var out struct {
@@ -346,8 +380,21 @@ func (p *pass) fillKeys(ctx context.Context, items []item) error {
 			Keys []string `json:"keys"`
 		} `json:"notes"`
 	}
-	if err := p.ask(ctx, keysPrompt, in, &out); err != nil {
-		return err
+	err := p.ask(ctx, keysPrompt, in, &out)
+	if half := len(items) / 2; errors.Is(err, ErrAnswer) && half > 0 && p.split < splits {
+		p.split++
+		if err := p.askKeys(ctx, items[:half]); err != nil {
+			return err
+		}
+		return p.askKeys(ctx, items[half:])
+	}
+	if err != nil {
+		for _, it := range items {
+			if other := p.skip(it.path, err); other != nil {
+				return other
+			}
+		}
+		return nil
 	}
 	for _, answer := range out.Notes {
 		if answer.ID < 1 || answer.ID > len(items) {
@@ -367,7 +414,7 @@ func (p *pass) setKeys(it *item, given []string) error {
 		return err
 	}
 	before := p.st.Notes[it.path].Keys
-	theirs := without(n.Keys, before)
+	theirs := without(n.Keys, p.st.keysOf(it.path))
 	mine := pickKeys(given, theirs)
 	if len(mine) == 0 || slices.Equal(append(slices.Clone(theirs), mine...), n.Keys) {
 		return nil
@@ -463,13 +510,14 @@ func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
 		parts = append(parts, it.path, n.Kind, n.Description, strings.Join(n.Tags, ","))
 	}
 	sum := hash(parts...)
-	if p.st.Maps[folder] == sum {
+	if p.st.drew(folder, sum) {
 		return nil
 	}
-	if len(p.res.Maps) >= mapsPerPass {
+	if p.drawn >= mapsPerPass {
 		p.res.MapsLeft++
 		return nil
 	}
+	p.drawn++
 	p.say("drawing the map of %s", folder)
 	var out struct {
 		Topics []struct {
@@ -479,7 +527,10 @@ func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
 		} `json:"topics"`
 	}
 	if err := p.ask(ctx, mapPrompt, in, &out); err != nil {
-		return err
+		if err := p.skip(folder+"/MEMORY.md", err); err != nil {
+			return err
+		}
+		out.Topics = nil
 	}
 	var topics []shelfindex.Topic
 	taken := map[int]bool{}
@@ -502,7 +553,7 @@ func (p *pass) drawMap(ctx context.Context, folder string, items []item) error {
 		}
 		p.res.Maps = append(p.res.Maps, folder)
 	}
-	p.st.Maps[folder] = sum
+	p.st.Maps[folder] = drawn{sum, p.st.draw(folder) + 1}
 	return p.st.save(p.Brain)
 }
 
@@ -536,20 +587,4 @@ func count(n int, what string) string {
 		return "1 " + what
 	}
 	return fmt.Sprintf("%d %ss", n, what)
-}
-
-// readHere are the notes the sessions of this machine read, by path, that no server has heard of yet.
-func (l *Librarian) readHere() map[string]bool {
-	out := map[string]bool{}
-	files, _ := filepath.Glob(statePath(l.Brain, filepath.Join("reads", "*")))
-	for _, f := range files {
-		data, _ := os.ReadFile(f)
-		for line := range strings.Lines(string(data)) {
-			var r struct{ Path string }
-			if json.Unmarshal([]byte(line), &r) == nil && r.Path != "" {
-				out[r.Path] = true
-			}
-		}
-	}
-	return out
 }

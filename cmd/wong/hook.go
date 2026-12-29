@@ -98,6 +98,9 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
 			}
 			env.Server = remote.NewHookServer(client, *brain, home, local.Reads{Brain: *brain})
+			if client == nil && err == nil {
+				env.Reads = local.Reads{Brain: *brain}
+			}
 			if args[0] == "session-start" {
 				env.Repo = func(context.Context, hook.Input) string { return librarianNotice(*brain, env.Rules) }
 				fmt.Fprint(cmd.OutOrStdout(), hook.SessionStart(cmd.Context(), in, env))
@@ -111,8 +114,13 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 				}
 				return nil
 			}
-			if err := hook.SessionEnd(cmd.Context(), in, env); err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", err)
+			began := time.Now()
+			endErr := hook.SessionEnd(cmd.Context(), in, env)
+			if err == nil {
+				endErr = errors.Join(endErr, countReads(cmd.Context(), client, *brain, began))
+			}
+			if endErr != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), "wong hook:", endErr)
 			}
 			return nil
 		},
@@ -121,6 +129,21 @@ func newHookCmd(home string, brain *string) *cobra.Command {
 	cmd.Flags().BoolVar(&detached, "detached", false, "")
 	cmd.Flags().MarkHidden("detached")
 	return cmd
+}
+
+// countReads tells the librarian where the reads of a session that just ended are counted: by the server, or on this
+// machine when there is none or the brain is sealed.
+func countReads(ctx context.Context, client *remote.Client, brain string, began time.Time) error {
+	where := ""
+	if client != nil {
+		if client.Unlock(ctx) != nil {
+			return nil
+		}
+		if client.Key == nil {
+			where = client.URL
+		}
+	}
+	return librarian.CountReads(brain, where, began)
 }
 
 // promptPick is how many notes each message of the user brings at most, from what score and how close to the best one.

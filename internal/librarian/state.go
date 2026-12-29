@@ -1,12 +1,16 @@
 package librarian
 
 import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/17tayyy/wong/memory/brain"
@@ -20,16 +24,34 @@ const (
 	lockLife = 2 * time.Hour
 )
 
-// state is what the librarian keeps on this machine, in the brain's own state folder, which never syncs.
-type state struct {
-	// Tried is when the last pass began, whether or not it ended well.
-	Tried time.Time `json:"tried"`
-	// Notes are the notes already looked at, by path in the brain.
+// SharedDir is the folder of the brain where the librarian of each machine keeps, in a file of its own that syncs with
+// the notes, what it went over, so that the others do not go over it again nor take its keys for a person's.
+const SharedDir = "librarian"
+
+// shared is what the librarian of a machine went over: the notes, by path in the brain, and the maps, by shelf.
+type shared struct {
 	Notes map[string]looked `json:"notes"`
-	// Maps is the hash of the notes each shelf's map was drawn from.
-	Maps      map[string]string `json:"maps"`
-	Proposals []Proposal        `json:"proposals,omitempty"`
-	Discarded []string          `json:"discarded,omitempty"`
+	Maps  map[string]drawn  `json:"maps"`
+}
+
+// drawn is the map of a shelf as the librarian last drew it, from the notes with the hash From.
+type drawn struct {
+	From string `json:"from"`
+	Turn int    `json:"turn"`
+}
+
+// state is what the librarian keeps on this machine, in the brain's own state folder, which never syncs, but for shared.
+type state struct {
+	shared `json:"-"`
+	others []shared
+	// Machine names this machine's file in SharedDir.
+	Machine string `json:"machine"`
+	// Tried is when the last pass began, whether or not it ended well.
+	Tried     time.Time  `json:"tried"`
+	Proposals []Proposal `json:"proposals,omitempty"`
+	Discarded []string   `json:"discarded,omitempty"`
+	// Failed are the notes a pass stopped at because claude did, which the next one leaves for last.
+	Failed []string `json:"failed,omitempty"`
 	// Undo is what the last pass that changed something changed, and the proposals accepted since, in order.
 	Undo []change `json:"undo,omitempty"`
 }
@@ -39,6 +61,7 @@ type looked struct {
 	Says     string   `json:"says"`
 	Findings string   `json:"findings,omitempty"`
 	Keys     []string `json:"keys,omitempty"`
+	Turn     int      `json:"turn"`
 }
 
 func statePath(dir, file string) string { return filepath.Join(dir, product.StateDir, file) }
@@ -54,13 +77,92 @@ func loadState(dir string) (*state, error) {
 			return nil, fmt.Errorf("%s: %w", statePath(dir, stateFile), err)
 		}
 	}
+	if st.Machine == "" {
+		id := make([]byte, 6)
+		if _, err := rand.Read(id); err != nil {
+			return nil, err
+		}
+		st.Machine = hex.EncodeToString(id)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, SharedDir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		var s shared
+		// A file that does not read costs going over its notes again, and nothing else.
+		if err != nil || json.Unmarshal(data, &s) != nil {
+			continue
+		}
+		if filepath.Base(f) == st.Machine+".json" {
+			st.shared = s
+		} else {
+			st.others = append(st.others, s)
+		}
+	}
 	if st.Notes == nil {
 		st.Notes = map[string]looked{}
 	}
 	if st.Maps == nil {
-		st.Maps = map[string]string{}
+		st.Maps = map[string]drawn{}
 	}
 	return st, nil
+}
+
+// all are the files of every machine, this one's first.
+func (st *state) all() []shared { return append([]shared{st.shared}, st.others...) }
+
+// turn is the last turn a librarian took at a note, and draw the last at the map of a shelf. They order what the machines
+// did without their clocks: only what was done last says how the note or the map is.
+func (st *state) turn(rel string) int {
+	last := 0
+	for _, s := range st.all() {
+		last = max(last, s.Notes[rel].Turn)
+	}
+	return last
+}
+
+func (st *state) draw(folder string) int {
+	last := 0
+	for _, s := range st.all() {
+		last = max(last, s.Maps[folder].Turn)
+	}
+	return last
+}
+
+// read says whether what a librarian last read in a note is what it says.
+func (st *state) read(rel, says string) bool {
+	last := st.turn(rel)
+	return slices.ContainsFunc(st.all(), func(s shared) bool {
+		n, ok := s.Notes[rel]
+		return ok && n.Turn == last && n.Says == says
+	})
+}
+
+// answered says whether a librarian looked at these findings of a note that said this.
+func (st *state) answered(rel, says, findings string) bool {
+	return findings == "" || slices.ContainsFunc(st.all(), func(s shared) bool {
+		return s.Notes[rel].Says == says && s.Notes[rel].Findings == findings
+	})
+}
+
+// drew says whether a librarian last drew the map of a shelf from the notes with this hash.
+func (st *state) drew(folder, sum string) bool {
+	last := st.draw(folder)
+	return slices.ContainsFunc(st.all(), func(s shared) bool {
+		m, ok := s.Maps[folder]
+		return ok && m.Turn == last && m.From == sum
+	})
+}
+
+// keysOf are the keys of a note that are a librarian's, of any machine.
+func (st *state) keysOf(rel string) []string {
+	var out []string
+	for _, s := range st.all() {
+		out = union(out, s.Notes[rel].Keys)
+	}
+	return out
 }
 
 func (st *state) save(dir string) error {
@@ -78,7 +180,30 @@ func (st *state) save(dir string) error {
 	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(path+".tmp", path)
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	return st.share(dir)
+}
+
+// share writes this machine's file of SharedDir, when what it went over changed.
+func (st *state) share(dir string) error {
+	if len(st.Notes)+len(st.Maps) == 0 {
+		return nil
+	}
+	data, err := json.MarshalIndent(st.shared, "", " ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	path := filepath.Join(dir, SharedDir, st.Machine+".json")
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 // ErrBusy is what the librarian answers while another of its passes runs on the brain.

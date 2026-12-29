@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,10 +10,12 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/17tayyy/wong/internal/librarian"
+	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/check"
 	"github.com/17tayyy/wong/memory/note"
 )
@@ -29,10 +32,13 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			"reads, keeping those you wrote, and draws the map of subjects in each shelf's MEMORY.md.\n" +
 			"What would change it waits for you: notes that repeat each other to merge, notes wong\n" +
 			"check finds wrong to fix, and notes nobody wrote, verified or read in 120 days to\n" +
-			"archive. --proposals shows them, --accept and --discard settle them by their id.\n\n" +
+			"archive, once wong has counted the reads for as long. --proposals shows them, --accept\n" +
+			"and --discard settle them by their id.\n\n" +
 			"It runs claude -p, signed in as you have it, with no tools and no hooks, and sends it\n" +
 			"the notes it looks at: at most --max a pass, and none when nothing changed. Notes with\n" +
-			"visibility: local, with what looks like a secret or with orders to the agent are left out.\n\n" +
+			"visibility: local, with what looks like a secret or with orders to the agent are left out.\n" +
+			"With a server it pulls before the pass and pushes after it, so that the notes the\n" +
+			"librarian of another machine went over are not gone over again.\n\n" +
 			"--undo puts back what the last pass changed, and what you accepted since, but the notes\n" +
 			"that changed after. Agents: accept or discard a proposal only when the user says so.",
 		Args: cobra.NoArgs,
@@ -71,9 +77,14 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			push := pullForLibrarian(ctx, *brain, cmd.ErrOrStderr())
 			res, err := lib.Pass(ctx)
-			if err == nil || res.Looked+len(res.Keys)+len(res.Maps) > 0 {
+			did := res.Looked+len(res.Keys)+len(res.Maps)+len(res.Skipped) > 0
+			if err == nil || did {
 				printPass(out, res)
+			}
+			if did {
+				push()
 			}
 			return err
 		},
@@ -87,6 +98,30 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 	return cmd
 }
 
+// pullForLibrarian brings what the server has, so that the pass neither goes over what another machine's did nor ends in
+// a conflict with it, and returns what sends the pass. The librarian works the same with the server away or with none.
+func pullForLibrarian(ctx context.Context, brain string, errOut io.Writer) (push func()) {
+	client, err := remoteClient(10 * time.Second)
+	if err == nil && client != nil {
+		_, err = remote.Pull(ctx, client, brain)
+	}
+	if err != nil {
+		fmt.Fprintln(errOut, "wong librarian: going on with the notes as they are here:", err)
+	}
+	if err != nil || client == nil {
+		return func() {}
+	}
+	return func() {
+		res, err := remote.Push(ctx, client, brain)
+		for _, r := range res.Refused {
+			err = errors.Join(err, fmt.Errorf("%s was not pushed: %s", r.Path, r.Reason))
+		}
+		if err != nil {
+			fmt.Fprintln(errOut, "wong librarian:", err)
+		}
+	}
+}
+
 func many(n int, what string) string {
 	if n == 1 {
 		return "1 " + what
@@ -95,7 +130,7 @@ func many(n int, what string) string {
 }
 
 func printPass(out io.Writer, res librarian.Result) {
-	if res.Looked == 0 && len(res.Maps) == 0 && len(res.Proposed) == 0 {
+	if res.Looked == 0 && len(res.Maps) == 0 && len(res.Proposed) == 0 && len(res.Skipped) == 0 {
 		fmt.Fprintln(out, "no note is new or changed since the last pass")
 	} else {
 		fmt.Fprintf(out, "looked at %s, and filled the keys of %d\n", many(res.Looked, "note"), len(res.Keys))
@@ -105,6 +140,9 @@ func printPass(out io.Writer, res librarian.Result) {
 	}
 	for _, folder := range res.Maps {
 		fmt.Fprintln(out, "  map  ", folder+"/MEMORY.md")
+	}
+	for _, s := range res.Skipped {
+		fmt.Fprintf(out, "  left  %s until it changes: %s\n", s.What, s.Why)
 	}
 	if res.Waiting > 0 {
 		fmt.Fprintf(out, "%s, %d of them new: wong librarian --proposals shows them\n", waiting(res.Waiting), len(res.Proposed))
@@ -174,8 +212,14 @@ func printProposals(out io.Writer, lib *librarian.Librarian) error {
 	for _, pr := range proposals {
 		fmt.Fprintf(out, "%s  %s\n        %s\n", pr.ID, proposalTitle(pr), pr.Why)
 		if pr.Kind != librarian.Archive {
-			description, body := lib.Now(pr)
-			for _, line := range librarian.Diff(description+"\n\n"+strings.TrimSpace(body), pr.Description+"\n\n"+strings.TrimSpace(pr.Body)) {
+			now, then, err := lib.Preview(pr)
+			if err != nil {
+				return err
+			}
+			for _, line := range headerChanges(now, then) {
+				fmt.Fprintln(out, "        "+line)
+			}
+			for _, line := range librarian.Diff(now.Description+"\n\n"+strings.TrimSpace(now.Body), then.Description+"\n\n"+strings.TrimSpace(then.Body)) {
 				fmt.Fprintln(out, "        "+line)
 			}
 		}
@@ -186,6 +230,27 @@ func printProposals(out io.Writer, lib *librarian.Librarian) error {
 	}
 	fmt.Fprintf(out, "%s: wong librarian --accept <id>, or --discard <id>\n", waiting(len(proposals)))
 	return nil
+}
+
+// headerChanges are the fields of a note's header, but its description, that change, each with what it says and would.
+func headerChanges(now, then *note.Note) []string {
+	fields := func(n *note.Note) [][2]string {
+		verified := ""
+		if !n.Verified.IsZero() {
+			verified = n.Verified.Format(time.DateOnly)
+		}
+		list := func(l []string) string { return strings.Join(l, ", ") }
+		return [][2]string{{"tags", list(n.Tags)}, {"keys", list(n.Keys)}, {"applies_to", list(n.AppliesTo)}, {"supersedes", list(n.Supersedes)},
+			{"pending", n.Pending}, {"sources", list(n.Sources)}, {"verified", verified}}
+	}
+	var out []string
+	after := fields(then)
+	for i, f := range fields(now) {
+		if f[1] != after[i][1] {
+			out = append(out, fmt.Sprintf("%s: %s -> %s", f[0], cmp.Or(f[1], "none"), cmp.Or(after[i][1], "none")))
+		}
+	}
+	return out
 }
 
 // librarianNotice is the line a session starts with while proposals of the librarian wait for the user.

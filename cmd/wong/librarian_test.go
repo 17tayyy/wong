@@ -254,6 +254,147 @@ func TestTheDailyPassIsOffUntilAsked(t *testing.T) {
 	}
 }
 
+// librarianServer starts a server, and returns with it what joins the machine of the current HOME to it by a name.
+func librarianServer(t *testing.T) (srv *httptest.Server, join func(machine string)) {
+	t.Helper()
+	store, err := remote.Open(filepath.Join(t.TempDir(), "wong.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	srv = httptest.NewServer(remote.Handler(store, slog.New(slog.NewTextHandler(io.Discard, nil)), remote.Webhooks{}))
+	t.Cleanup(srv.Close)
+	return srv, func(machine string) {
+		t.Helper()
+		token, err := store.NewToken(machine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := runWithInput(t, token+"\n", "remote", srv.URL); err != nil {
+			t.Fatalf("remote: %v\n%s", err, out)
+		}
+	}
+}
+
+func TestTwoMachinesRunTheLibrarianOnTheSameNotes(t *testing.T) {
+	desktop := noteEnv(t)
+	if err := os.CopyFS(desktop, os.DirFS("../../memory/testdata/eval/brain")); err != nil {
+		t.Fatal(err)
+	}
+	claude := librarianClaude(t, map[string][]string{"orca": {"killer whale"}, "api-paginacion": {"infinite scroll"}})
+	srv, join := librarianServer(t)
+	join("desktop")
+	mustRun(t, "push")
+	desktopHome, laptopHome := os.Getenv("HOME"), t.TempDir()
+	on := func(home string) {
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	}
+	laptop := filepath.Join(laptopHome, ".wong")
+	keys := func(brain string) []string {
+		n, err := note.Load(filepath.Join(brain, "projects/acme/orca.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.Keys
+	}
+	on(laptopHome)
+	join("laptop")
+	mustRun(t, "pull")
+
+	on(desktopHome)
+	mustRun(t, "librarian")
+	calls := len(claudeCalls(t, claude))
+	on(laptopHome)
+	out := mustRun(t, "librarian")
+	if n := len(claudeCalls(t, claude)); n != calls || !strings.Contains(out, "no note is new or changed") {
+		t.Errorf("the second machine ran claude %d times for what the first had done:\n%s", n-calls, out)
+	}
+	if st, err := remote.LoadState(laptop); err != nil || len(st.Conflicts) != 0 || !slices.Equal(keys(laptop), []string{"killer whale"}) {
+		t.Errorf("the second machine has the keys %q and the conflicts %v, %v", keys(laptop), st.Conflicts, err)
+	}
+
+	orca := filepath.Join(laptop, "projects/acme/orca.md")
+	data, _ := os.ReadFile(orca)
+	os.WriteFile(orca, bytes.Replace(data, []byte("Use orca.exe."), []byte("Use orca-cli.exe."), 1), 0o644)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["terminal"]}`), 0o644)
+	mustRun(t, "librarian")
+	if got := keys(laptop); !slices.Equal(got, []string{"terminal"}) {
+		t.Errorf("the second machine left the keys %q: those of the first machine's librarian are not a person's", got)
+	}
+	on(desktopHome)
+	calls = len(claudeCalls(t, claude))
+	mustRun(t, "librarian")
+	if st, err := remote.LoadState(desktop); err != nil || len(st.Conflicts) != 0 || !slices.Equal(keys(desktop), []string{"terminal"}) || len(claudeCalls(t, claude)) != calls {
+		t.Errorf("back on the first machine: the keys %q, the conflicts %v, %v and %d calls more", keys(desktop), st.Conflicts, err, len(claudeCalls(t, claude))-calls)
+	}
+
+	srv.Close()
+	orca = filepath.Join(desktop, "projects/acme/orca.md")
+	data, _ = os.ReadFile(orca)
+	os.WriteFile(orca, bytes.Replace(data, []byte("orca-cli.exe"), []byte("orca.exe"), 1), 0o644)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"orca":["shell"]}`), 0o644)
+	if out := mustRun(t, "librarian"); !strings.Contains(out, "going on with the notes as they are here") || !slices.Equal(keys(desktop), []string{"shell"}) {
+		t.Errorf("with the server away the pass left the keys %q and says\n%s", keys(desktop), out)
+	}
+}
+
+func TestWithNoServerANoteThatWasReadIsNotForTheArchive(t *testing.T) {
+	brain := noteEnv(t)
+	librarianClaude(t, nil)
+	old := time.Now().AddDate(0, 0, -200)
+	for _, name := range []string{"orca", "quiet"} {
+		path := filepath.Join(brain, "projects/acme", name+".md")
+		os.WriteFile(path, []byte("---\nname: "+name+"\ndescription: about "+name+"\nkind: reference\nscope: project:acme\n---\n"+name+".\n"), 0o644)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session := `{"session_id":"s1","cwd":"` + t.TempDir() + `","tool_name":"Read","tool_input":{"file_path":"` + filepath.Join(brain, "projects/acme/orca.md") + `"}}`
+	for _, kind := range []string{"session-start", "pre-tool-use", "session-end"} {
+		if out, err := runWithInput(t, session, "hook", kind); err != nil {
+			t.Fatalf("%s: %v\n%s", kind, err, out)
+		}
+	}
+	os.RemoveAll(filepath.Join(brain, ".wong/reads"))
+	if out := mustRun(t, "librarian"); strings.Contains(mustRun(t, "librarian", "--proposals"), "archive ") {
+		t.Errorf("a note is for the archive on the day the reads began to count:\n%s", out)
+	}
+	since := filepath.Join(brain, ".wong/librarian-reads.json")
+	if _, err := os.Stat(since); err != nil {
+		t.Fatalf("the session that ended did not start the count: %v", err)
+	}
+	os.WriteFile(since, []byte(`{"since":"`+time.Now().AddDate(0, 0, -130).Format(time.RFC3339)+`"}`), 0o600)
+	mustRun(t, "librarian")
+	if out := mustRun(t, "librarian", "--proposals"); !strings.Contains(out, "archive projects/acme/quiet.md") || strings.Contains(out, "orca") ||
+		!strings.Contains(out, "no session on this machine has read it since") {
+		t.Errorf("the proposals are\n%s", out)
+	}
+}
+
+func TestAProposalShowsTheHeaderItChanges(t *testing.T) {
+	brain := noteEnv(t)
+	librarianClaude(t, nil)
+	for name, extra := range map[string]string{"release": "tags: [ci]\napplies_to: [app/**]\nverified: 2026-12-01\n", "ship": "tags: [ci]\nkeys: [launch]\n"} {
+		os.WriteFile(filepath.Join(brain, "projects/acme", name+".md"), []byte("---\nname: "+name+
+			"\ndescription: How a release goes out to production\nkind: reference\nscope: project:acme\n"+extra+"---\n"+name+" it.\n"), 0o644)
+	}
+	mustRun(t, "librarian")
+	out := mustRun(t, "librarian", "--proposals")
+	if strings.Contains(out, "merge projects/acme/ship.md into projects/acme/release.md") {
+		for _, want := range []string{"applies_to: app/** -> none\n", "keys: none -> launch\n", "verified: 2026-12-01 -> none\n"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the proposal does not say %q:\n%s", want, out)
+			}
+		}
+	} else if !strings.Contains(out, "merge projects/acme/release.md into projects/acme/ship.md") || strings.Contains(out, "applies_to:") {
+		t.Errorf("the proposals are\n%s", out)
+	}
+	if strings.Contains(out, "tags:") {
+		t.Errorf("the proposal shows a field that stays the same:\n%s", out)
+	}
+}
+
 func TestTheLibrarianOnASealedBrain(t *testing.T) {
 	brain := noteEnv(t)
 	librarianClaude(t, map[string][]string{"orca": {"killer whale"}})
@@ -266,20 +407,8 @@ func TestTheLibrarianOnASealedBrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	was, _ := os.ReadFile(orca)
-	store, err := remote.Open(filepath.Join(t.TempDir(), "wong.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	srv := httptest.NewServer(remote.Handler(store, slog.New(slog.NewTextHandler(io.Discard, nil)), remote.Webhooks{}))
-	defer srv.Close()
-	token, err := store.NewToken("desktop")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, err := runWithInput(t, token+"\n", "remote", srv.URL); err != nil {
-		t.Fatalf("remote: %v\n%s", err, out)
-	}
+	srv, join := librarianServer(t)
+	join("desktop")
 	mustRun(t, "push")
 	mustRun(t, "keys", "seal", "--yes")
 

@@ -19,8 +19,10 @@ import (
 	"github.com/17tayyy/wong/memory/shelfindex"
 )
 
-// fake answers as Claude would, and keeps what it was asked: the task and the names of the notes.
+// fake answers as Claude would, and keeps what it was asked: the task and the names of the notes. It answers with prose
+// what is asked of the notes in mute.
 type fake struct {
+	mute  []string
 	keys  map[string][]string
 	map_  string
 	merge string
@@ -50,6 +52,9 @@ func (f *fake) ask(_ context.Context, instructions, data string) (string, error)
 	f.data = append(f.data, data)
 	if err := f.err[task]; err != nil {
 		return "", err
+	}
+	if slices.ContainsFunc(names, func(name string) bool { return slices.Contains(f.mute, name) }) {
+		return "I can't help with that.", nil
 	}
 	switch task {
 	case "keys":
@@ -383,6 +388,31 @@ func TestAFixWaitsForTheUser(t *testing.T) {
 	}
 }
 
+func countedSince(t *testing.T, dir string, days int) {
+	t.Helper()
+	data, _ := json.Marshal(counted{Since: time.Now().AddDate(0, 0, -days)})
+	put(t, dir, ".wong/"+readsFile, string(data), time.Now())
+}
+
+func TestTheCountOfReadsStartsAgainElsewhere(t *testing.T) {
+	dir, began := t.TempDir(), time.Now()
+	l := &Librarian{Brain: dir}
+	if err := CountReads(dir, "", began); err != nil || !l.counted().Since.IsZero() {
+		t.Errorf("a session whose reads were not counted started the count: %+v, %v", l.counted(), err)
+	}
+	countedSince(t, dir, 130)
+	if err := search.SaveUtilities(dir, search.Utilities{}); err != nil {
+		t.Fatal(err)
+	}
+	was := l.counted()
+	if err := CountReads(dir, "", began); err != nil || !l.counted().Since.Equal(was.Since) {
+		t.Errorf("the count started again in the same place: %+v, %v", l.counted(), err)
+	}
+	if err := CountReads(dir, "https://wong.example.com", began); err != nil || l.counted().Since.Before(began.UTC().Add(-time.Second)) {
+		t.Errorf("the server is taken for having counted since %s, %v", l.counted().Since, err)
+	}
+}
+
 func TestNotesNobodyReadAreProposedForTheArchive(t *testing.T) {
 	dir := t.TempDir()
 	old := time.Now().AddDate(0, 0, -200)
@@ -396,10 +426,23 @@ func TestNotesNobodyReadAreProposedForTheArchive(t *testing.T) {
 	}
 	put(t, dir, ".wong/reads/s1", `searched`+"\n"+`{"path":"projects/acme/opened.md","via":"file"}`+"\n", lately)
 	l := &Librarian{Brain: dir, Ask: (&fake{merge: `{"same":false}`}).ask}
+	if res := goOver(t, l); len(res.Proposed) != 0 {
+		t.Fatalf("with no count of the reads the pass proposed %+v", res.Proposed)
+	}
+	countedSince(t, dir, 30)
+	if res := goOver(t, l); len(res.Proposed) != 0 {
+		t.Fatalf("with the reads of 30 days the pass proposed %+v", res.Proposed)
+	}
+	countedSince(t, dir, 130)
 	res := goOver(t, l)
 	if len(res.Proposed) != 1 || res.Proposed[0].Kind != Archive || res.Proposed[0].Note != "projects/acme/unread.md" {
 		t.Fatalf("the pass proposed %+v", res.Proposed)
 	}
+	put(t, dir, ".wong/reads/s2", `{"path":"projects/acme/unread.md","via":"file"}`+"\n", time.Now())
+	if waiting, err := l.Proposals(); err != nil || len(waiting) != 0 {
+		t.Errorf("a note read since still waits to be archived: %+v, %v", waiting, err)
+	}
+	os.Remove(filepath.Join(dir, ".wong/reads/s2"))
 	if _, err := l.Accept(res.Proposed[0].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -459,5 +502,84 @@ func TestAPassThatFailsKeepsWhatItDid(t *testing.T) {
 	f.err, f.calls, f.map_ = nil, nil, `{"topics":[{"name":"All","summary":"s","notes":[1,2]}]}`
 	if res := goOver(t, l); len(f.calls) != 1 || len(res.Maps) != 1 {
 		t.Errorf("the next pass did %+v with %q", res, f.calls)
+	}
+}
+
+func TestAnAnswerOfNoUseLeavesOnlyItsNote(t *testing.T) {
+	dir, checks := outdated(t, "")
+	shelf(t, dir)
+	put(t, dir, "projects/acme/deploy.md", text("deploy", "How a release goes out to production", "", "Tag it."), lately)
+	put(t, dir, "projects/acme/release.md", text("release", "How a release goes out to production", "", "Tell oncall."), lately)
+	f := &fake{mute: []string{"invoices", "deploy"}, keys: map[string][]string{}, merge: `{"same":true}`}
+	for _, name := range []string{"stripe", "alembic", "sentry", "terraform", "figma", "release", "deploy", "invoices"} {
+		f.keys[name] = []string{"by " + name}
+	}
+	l := &Librarian{Brain: dir, Ask: f.ask, Check: checks}
+	res := goOver(t, l)
+	var left []string
+	for _, s := range res.Skipped {
+		left = append(left, s.What)
+	}
+	slices.Sort(left)
+	if len(res.Keys) != 6 || res.Looked != 8 || !slices.Equal(slices.Compact(left), []string{"projects/acme/MEMORY.md", "projects/acme/deploy.md",
+		"projects/acme/deploy.md and projects/acme/release.md", "projects/acme/invoices.md"}) {
+		t.Errorf("the pass did %+v with %q", res, f.calls)
+	}
+	f.calls = nil
+	if goOver(t, l); len(f.calls) != 0 {
+		t.Errorf("the next pass asked again %q", f.calls)
+	}
+}
+
+func TestAPassLeavesForLastTheNotesClaudeStoppedAt(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "projects/acme/new.md", text("new", "Payments go through Stripe", "", "Yes."), lately)
+	put(t, dir, "projects/acme/old.md", text("old", "Designs live in Figma", "", "All."), lately.Add(-time.Hour))
+	f := &fake{err: map[string]error{"keys": errors.New("usage limit")}}
+	l := &Librarian{Brain: dir, Ask: f.ask, Max: 1}
+	for range 2 {
+		if _, err := l.Pass(t.Context()); err == nil {
+			t.Fatal("the pass went on without claude")
+		}
+	}
+	if !slices.Equal(f.calls, []string{"keys: new", "keys: old"}) {
+		t.Errorf("the passes asked %q", f.calls)
+	}
+}
+
+func TestClaudeIsGivenOnlyTheKeysOfAPerson(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "projects/acme/db-pool.md", text("db-pool", "The pool holds five connections", "keys: [pgbouncer]\n", "Each worker opens five."), lately)
+	f := &fake{keys: map[string][]string{"db-pool": {"too many clients"}}}
+	l := &Librarian{Brain: dir, Ask: f.ask}
+	goOver(t, l)
+	put(t, dir, "projects/acme/db-pool.md", strings.Replace(read(t, dir, "projects/acme/db-pool.md"), "opens five.", "opens ten.", 1), time.Now())
+	goOver(t, l)
+	if len(f.data) != 2 || !strings.Contains(f.data[1], "pgbouncer") || strings.Contains(f.data[1], "too many clients") {
+		t.Errorf("Claude was given %s", f.data)
+	}
+}
+
+func TestAMergeHoldsWhereverEitherNoteDid(t *testing.T) {
+	for _, c := range []struct{ kept, other, want string }{
+		{"", "applies_to: [app/**]\n", ""},
+		{"applies_to: [app/**]\n", "", ""},
+		{"applies_to: [app/**]\n", "applies_to: [ci/**]\n", "app/** ci/**"},
+	} {
+		dir := t.TempDir()
+		put(t, dir, "projects/acme/deploy.md", text("deploy", "How a release goes out to production", c.kept, "Tag it."), lately)
+		put(t, dir, "projects/acme/release.md", text("release", "How a release goes out to production", c.other, "Tell oncall."), lately)
+		l := &Librarian{Brain: dir, Ask: (&fake{merge: `{"same":true,"keep":1,"why":"w","description":"d","body":"Both."}`}).ask}
+		pr := goOver(t, l).Proposed[0]
+		_, then, err := l.Preview(pr)
+		if err != nil || strings.Join(then.AppliesTo, " ") != c.want {
+			t.Errorf("merging %q with %q would hold for %q, %v", c.kept, c.other, then.AppliesTo, err)
+		}
+		if _, err := l.Accept(pr.ID); err != nil {
+			t.Fatal(err)
+		}
+		if n := parsed(t, dir, "projects/acme/deploy.md"); strings.Join(n.AppliesTo, " ") != c.want {
+			t.Errorf("merging %q with %q left it for %q", c.kept, c.other, n.AppliesTo)
+		}
 	}
 }
