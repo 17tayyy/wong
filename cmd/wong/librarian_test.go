@@ -329,6 +329,16 @@ func TestTwoMachinesRunTheLibrarianOnTheSameNotes(t *testing.T) {
 		t.Errorf("back on the first machine: the keys %q, the conflicts %v, %v and %d calls more", keys(desktop), st.Conflicts, err, len(claudeCalls(t, claude))-calls)
 	}
 
+	apart := t.TempDir()
+	os.MkdirAll(filepath.Join(apart, "projects/trial"), 0o755)
+	os.WriteFile(filepath.Join(apart, "projects/trial/orca.md"), []byte("---\nname: orca\ndescription: a trial\n---\nTrial.\n"), 0o644)
+	mustRun(t, "--brain", apart, "librarian")
+	mustRun(t, "pull")
+	_, brought := os.Stat(filepath.Join(apart, "projects/demo"))
+	if _, sent := os.Stat(filepath.Join(desktop, "projects/trial")); !os.IsNotExist(brought) || !os.IsNotExist(sent) {
+		t.Errorf("a pass on a folder apart synced it with the server: %v, %v", brought, sent)
+	}
+
 	srv.Close()
 	orca = filepath.Join(desktop, "projects/acme/orca.md")
 	data, _ = os.ReadFile(orca)

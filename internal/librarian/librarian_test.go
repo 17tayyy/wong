@@ -583,3 +583,28 @@ func TestAMergeHoldsWhereverEitherNoteDid(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatSyncsNamesNoNoteKeptOnTheMachine(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "projects/acme/salary.md", text("salary", "What people earn", "visibility: local\n", "A lot."), lately)
+	put(t, dir, "projects/acme/figma.md", text("figma", "Designs live in Figma", "", "All."), lately)
+	put(t, dir, "projects/acme/stripe.md", text("stripe", "Payments go through Stripe", "", "Yes."), lately)
+	l := &Librarian{Brain: dir, Ask: (&fake{}).ask}
+	synced := func() string {
+		files, _ := filepath.Glob(filepath.Join(dir, SharedDir, "*"))
+		if len(files) != 1 {
+			t.Fatalf("the machine keeps %q", files)
+		}
+		data, _ := os.ReadFile(files[0])
+		return string(data)
+	}
+	goOver(t, l)
+	if got := synced(); strings.Contains(got, "salary") || !strings.Contains(got, "figma") || !strings.Contains(got, "stripe") {
+		t.Errorf("what syncs is\n%s", got)
+	}
+	put(t, dir, "projects/acme/figma.md", text("figma", "Designs live in Figma", "visibility: local\n", "All."), lately)
+	goOver(t, l)
+	if got := synced(); strings.Contains(got, "figma") || !strings.Contains(got, "stripe") {
+		t.Errorf("once a note stays on the machine what syncs is\n%s", got)
+	}
+}

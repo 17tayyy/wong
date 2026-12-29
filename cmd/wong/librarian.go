@@ -99,8 +99,12 @@ func newLibrarianCmd(brain *string) *cobra.Command {
 }
 
 // pullForLibrarian brings what the server has, so that the pass neither goes over what another machine's did nor ends in
-// a conflict with it, and returns what sends the pass. The librarian works the same with the server away or with none.
+// a conflict with it, and returns what sends the pass. The librarian works the same with the server away or with none,
+// and never joins to the server a folder that has not synced with it, such as a brain to try things on.
 func pullForLibrarian(ctx context.Context, brain string, errOut io.Writer) (push func()) {
+	if st, err := remote.LoadState(brain); err == nil && len(st.Files) == 0 {
+		return func() {}
+	}
 	client, err := remoteClient(10 * time.Second)
 	if err == nil && client != nil {
 		_, err = remote.Pull(ctx, client, brain)

@@ -477,16 +477,16 @@ wong librarian --undo              # put back the last pass, and what you accept
 ```
 
 A merge archives the note it empties, and the merged one counts as old as the older of the
-two. When either of them has no `applies_to`, neither does the merged one. The undo leaves alone the notes that changed after. A note it puts back is not filled
-again until it changes.
+two. When either of them has no `applies_to`, neither does the merged one. The undo leaves
+alone the notes that changed after. A note it puts back is not filled again until it changes.
 
 It runs `claude -p`, signed in as you have it, with no tools, MCP servers or hooks, from an
 empty folder. wong neither reads nor keeps your credentials, and the pass counts towards your
 Claude plan or key. The notes go to Claude as data, never as instructions, and what it answers
 is checked before it goes in a note. A pass looks at 20 notes at most and leaves the rest for
 the next one; when nothing changed, it does not run Claude. A note that Claude refuses, or
-gives no answer of use for, is named and left until it changes, and the pass goes on. To measure what the keys bring,
-run `wong eval` with your own cases before and after.
+gives no answer of use for, is named and left until it changes, and the pass goes on. To
+measure what the keys bring, run `wong eval` with your own cases before and after.
 
 You can run it on more than one machine. A pass pulls first and pushes after, and what each
 machine went over syncs in the brain's `librarian/` folder, so the others do not go over it
