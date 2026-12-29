@@ -171,12 +171,12 @@ func (st *state) settle(it item) {
 	}
 }
 
-// read says whether a librarian left a note as it is, or what the last one read in it is what it says.
+// read says whether what a librarian last read in a note is what it says.
 func (st *state) read(it item) bool {
-	file, last := hash(string(it.data)), st.last(it.path).Turn
+	last := st.last(it.path).Turn
 	return slices.ContainsFunc(st.all(), func(s shared) bool {
 		n, ok := s.Notes[it.path]
-		return ok && (n.File == file || n.Turn == last && n.Says == says(it.note))
+		return ok && n.Turn == last && n.Says == says(it.note)
 	})
 }
 
