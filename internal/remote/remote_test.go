@@ -163,6 +163,12 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 
 		write(t, filepath.Join(desktop.brain, note), "desktop version\n")
 		write(t, filepath.Join(laptop.brain, note), "laptop version\n")
+		dates := map[string]time.Time{desktop.brain: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC), laptop.brain: time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)}
+		for brain, when := range dates {
+			if err := os.Chtimes(filepath.Join(brain, note), when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
 		push(t, desktop)
 
 		if got := push(t, laptop).Conflicts; !slices.Equal(got, []string{note}) {
@@ -186,13 +192,16 @@ func TestConflictsAreKeptAndResolved(t *testing.T) {
 		}
 		push(t, laptop)
 		pull(t, desktop)
-		want := "laptop version\n"
+		want, when := "laptop version\n", dates[laptop.brain]
 		if !keepLocal {
-			want = "desktop version\n"
+			want, when = "desktop version\n", dates[desktop.brain]
 		}
 		for _, m := range []machine{laptop, desktop} {
 			if got := read(t, filepath.Join(m.brain, note)); got != want {
 				t.Errorf("keepLocal=%v: %s has %q, want %q", keepLocal, m.brain, got, want)
+			}
+			if info, err := os.Stat(filepath.Join(m.brain, note)); err != nil || !info.ModTime().Equal(when) {
+				t.Errorf("keepLocal=%v: in %s the note is dated %v, not %s", keepLocal, m.brain, info.ModTime(), when)
 			}
 		}
 		if _, err := os.Stat(filepath.Join(laptop.brain, ".wong/conflicts", note)); !os.IsNotExist(err) {

@@ -285,7 +285,8 @@ func pushOnce(ctx context.Context, c *Client, brain string) (res Result, merged 
 	return res, merged, st.saveAt(brain, c.statePath())
 }
 
-// Resolve ends a conflict keeping this machine's version (pushed next time) or the server's.
+// Resolve ends a conflict keeping this machine's version (pushed next time) or the server's, each with the date it was
+// written on: choosing one says nothing of whether it still holds.
 func Resolve(brain, path string, keepLocal bool) error {
 	st, err := LoadState(brain)
 	if err != nil {
@@ -307,7 +308,11 @@ func Resolve(brain, path string, keepLocal bool) error {
 			if err != nil {
 				return err
 			}
-			if err := writeFile(target, data, ""); err != nil {
+			info, err := os.Stat(copyPath)
+			if err != nil {
+				return err
+			}
+			if err := writeFile(target, data, info.ModTime().UTC().Format(time.RFC3339Nano)); err != nil {
 				return err
 			}
 		}

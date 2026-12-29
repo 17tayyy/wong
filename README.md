@@ -493,7 +493,8 @@ You can run it on more than one machine. A pass pulls first and pushes after, an
 machine went over syncs in the brain's `librarian/` folder, so the others do not go over it
 again. When two go over the same notes before they can sync, at once or with the server away,
 those they filled differently end in a conflict: the pass lists them, for `wong resolve`, and
-leaves them alone until then. A proposal waits only on the machine that made it.
+leaves them alone until then. The version you keep keeps its date too, so `wong check` goes on
+finding what it found. A proposal waits only on the machine that made it.
 
 It only runs when you say so. In `~/.config/wong/config.yaml`, or the file in `WONG_CONFIG`:
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/17tayyy/wong/internal/remote"
 	"github.com/17tayyy/wong/memory/note"
+	"github.com/17tayyy/wong/memory/repos"
 	"github.com/17tayyy/wong/memory/shelfindex"
 )
 
@@ -440,6 +442,81 @@ func TestThePassListsTheNotesTwoMachinesFilledAtOnce(t *testing.T) {
 	mustRun(t, "librarian")
 	if got := keys(desktop); !slices.Equal(got, []string{"shell"}) {
 		t.Errorf("the keys are %q: those of the version kept are its librarian's, not a person's", got)
+	}
+}
+
+func TestEndingAConflictOfKeysHidesNothingFromTheCheck(t *testing.T) {
+	desktop := noteEnv(t)
+	claude := librarianClaude(t, map[string][]string{"invoices": {"receipt"}})
+	repo := filepath.Join(t.TempDir(), "acme-api")
+	os.MkdirAll(repo, 0o755)
+	git := func(date string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+date, "GIT_AUTHOR_DATE="+date)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("acme\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, "pdf.py"), []byte("x = 1\n"), 0o644)
+	git("2026-09-01T10:00:00Z", "init", "-q")
+	git("2026-09-01T10:00:00Z", "add", "-A")
+	git("2026-09-01T10:00:00Z", "commit", "-q", "-m", "one")
+	git("2026-10-05T10:00:00Z", "rm", "-q", "pdf.py")
+	git("2026-10-05T10:00:00Z", "commit", "-q", "-m", "two")
+	written := time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)
+	invoices := filepath.Join(desktop, "projects/acme/invoices.md")
+	os.WriteFile(invoices, []byte("---\nname: invoices\ndescription: Where invoices come from\nkind: reference\nscope: project:acme\n---\nRendered in `pdf.py`.\n"), 0o644)
+	if err := os.Chtimes(invoices, written, written); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, join := librarianServer(t)
+	away := takeAway(srv)
+	desktopHome, laptopHome := os.Getenv("HOME"), t.TempDir()
+	on := func(home string) {
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	}
+	for _, home := range []string{desktopHome, laptopHome} {
+		on(home)
+		join(filepath.Base(home))
+		path, err := repos.DefaultPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("acme:\n  - "+repo+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	on(desktopHome)
+	mustRun(t, "push")
+	on(laptopHome)
+	mustRun(t, "pull")
+	const found = "projects/acme/invoices.md\n  stale"
+	if out := mustRun(t, "check"); !strings.Contains(out, found) {
+		t.Fatalf("the check does not find the note outdated:\n%s", out)
+	}
+
+	on(desktopHome)
+	mustRun(t, "librarian")
+	on(laptopHome)
+	away.Store(true)
+	os.WriteFile(filepath.Join(claude, "keys.json"), []byte(`{"invoices":["bill"]}`), 0o644)
+	mustRun(t, "librarian")
+	away.Store(false)
+	if out := mustRun(t, "librarian"); !strings.Contains(out, "run wong resolve:\n   projects/acme/invoices.md\n") {
+		t.Fatalf("the pass lists no conflict:\n%s", out)
+	}
+	mustRun(t, "resolve", "projects/acme/invoices.md", "--keep", "server")
+	kept := filepath.Join(laptopHome, ".wong/projects/acme/invoices.md")
+	if n, err := note.Load(kept); err != nil || !slices.Equal(n.Keys, []string{"receipt"}) {
+		t.Fatalf("the version kept is %+v, %v", n, err)
+	}
+	if out := mustRun(t, "check"); !strings.Contains(out, found) {
+		info, _ := os.Stat(kept)
+		t.Errorf("once the conflict ended the note counts as written on %s, and the check says\n%s", info.ModTime(), out)
 	}
 }
 
